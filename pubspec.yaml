@@ -1,0 +1,59 @@
+name: study_notes
+description: Aplicativo multiplataforma de anotações de estudo (offline-first).
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+  flutter: '>=3.27.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # Estado e injeção de dependências
+  flutter_riverpod: ^2.6.1
+
+  # Navegação declarativa
+  go_router: ^14.6.2
+
+  # Banco local SQLite + FTS5 (Drift)
+  drift: ^2.24.0
+  drift_flutter: ^0.2.4
+  sqlite3_flutter_libs: ^0.5.28
+  sqlite3: ^2.7.0
+
+  # Editor de texto rico baseado em blocos
+  appflowy_editor:
+    path: third_party/appflowy_editor
+
+  # Utilitários, IDs e ícones
+  uuid: ^4.5.1
+  lucide_icons_flutter: ^3.0.0
+  intl: '>=0.19.0 <0.21.0'
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  collection: ^1.19.0
+  crypto: ^3.0.7
+  pdf: ^3.13.1
+  archive: ^4.7.1
+  file_picker: ^10.3.10
+  image_picker: ^1.2.1
+  desktop_drop: ^0.6.1
+  pasteboard: ^0.4.0
+  flutter_inappwebview: 6.2.0-beta.3
+  url_launcher: ^6.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  build_runner: ^2.4.14
+  drift_dev: ^2.24.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/fonts/
