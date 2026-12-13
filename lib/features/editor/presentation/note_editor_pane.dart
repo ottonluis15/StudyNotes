@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:appflowy_editor/appflowy_editor.dart';
-import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -75,11 +75,14 @@ class NoteEditorPane extends ConsumerStatefulWidget {
 class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     with WidgetsBindingObserver {
   static const Uuid _uuid = Uuid();
+  static const double _minZoomScale = 0.25;
+  static const double _maxZoomScale = 4.0;
 
   EditorState? _editorState;
   StreamSubscription<Object?>? _txSubscription;
   final TextEditingController _titleController = TextEditingController();
   final FocusNode _titleFocusNode = FocusNode();
+  final FocusNode _canvasFocusNode = FocusNode(debugLabel: 'unified-canvas');
   final TransformationController _viewportController =
       TransformationController();
   final PageInkController _inkController = PageInkController();
@@ -111,6 +114,8 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   String? _loadedNoteId;
 
   double _lastViewportWidth = 0;
+  double _lastViewportHeight = 0;
+  double _headerHeight = 96.0;
   double _currentScale = 1.0;
   bool _viewportInitialized = false;
 
@@ -167,6 +172,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     _editorState?.dispose();
     _titleController.dispose();
     _titleFocusNode.dispose();
+    _canvasFocusNode.dispose();
     _viewportController.removeListener(_onViewportChanged);
     _viewportController.dispose();
     _inkController.dispose();
@@ -237,6 +243,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
 
       _txSubscription = editorState.transactionStream.listen((event) {
         if (event.$1 != TransactionTime.after) return;
+        _ensurePageFitsDocument(editorState);
         _scheduleSaveNote(noteId, editorState);
       });
 
@@ -246,6 +253,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
         _titleSave.status = SaveStatus.saved;
         _blocksSave.status = SaveStatus.saved;
       });
+      _ensurePageFitsDocument(editorState);
     } catch (e) {
       if (mounted && widget.noteId == noteId) {
         setState(() {
@@ -312,6 +320,31 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
         pageHeight: targetHeight.clamp(kUnifiedPageMinHeight, 24000.0),
       ),
     );
+  }
+
+  /// Expande a altura da folha automaticamente quando o texto cresce, mantendo
+  /// linhas pautadas, imagens livres e traços sempre sincronizados sem rolagem
+  /// interna separada dentro do AppFlowyEditor.
+  void _ensurePageFitsDocument(EditorState editorState) {
+    final step = _canvasState.pageConfig.lineSpacing.clamp(20.0, 56.0);
+    var estimatedLines = 0;
+    for (final node in editorState.document.root.children) {
+      final text = node.delta?.toPlainText() ?? '';
+      if (node.type == HeadingBlockKeys.type) {
+        estimatedLines += 2;
+      } else if (node.type == CodeBlockKeys.type ||
+          node.type == 'study_image' ||
+          node.type == 'study_video' ||
+          node.type == drawingNodeType) {
+        estimatedLines += 9;
+      } else {
+        estimatedLines += math.max(1, (text.length / 66).ceil());
+      }
+    }
+    final needed = _headerHeight + estimatedLines * step + 280.0;
+    if (needed > _canvasState.pageConfig.pageHeight) {
+      _expandPageHeight(needed + 320.0);
+    }
   }
 
   /// Calcula posição vertical aproximada visível no viewport para soltar novas imagens.
@@ -391,7 +424,9 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   void _setMode(CanvasEditorMode next) {
     if (_mode == next) return;
     if (next != CanvasEditorMode.text) {
-      FocusScope.of(context).unfocus();
+      // Transfere foco para o contêiner da folha (fecha teclado virtual no
+      // mobile e mantém atalhos de teclado imediatos no desktop).
+      _canvasFocusNode.requestFocus();
     }
     setState(() {
       _mode = next;
@@ -401,50 +436,185 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     });
   }
 
-  void _fitViewport(double viewportWidth, {bool forceOneToOne = false}) {
+  void _fitViewport(
+    double viewportWidth, {
+    double? viewportHeight,
+    bool forceOneToOne = false,
+  }) {
     if (viewportWidth <= 0) return;
+    final vh = viewportHeight ?? _lastViewportHeight;
     final padding = viewportWidth < 600 ? 12.0 : 32.0;
     final fitScale = ((viewportWidth - padding) / kUnifiedPageWidth)
-        .clamp(0.35, 1.0);
+        .clamp(_minZoomScale, 1.0);
     final scale = forceOneToOne ? 1.0 : fitScale;
-    final dx = math.max(0.0, (viewportWidth - kUnifiedPageWidth * scale) / 2);
+    _centerViewport(viewportWidth, vh, targetScale: scale, resetTop: true);
+  }
+
+  /// Centraliza a folha na janela mantendo o zoom atual (ou aplicando
+  /// [targetScale] quando informado).
+  void _centerViewport(
+    double viewportWidth,
+    double viewportHeight, {
+    double? targetScale,
+    bool resetTop = false,
+  }) {
+    if (viewportWidth <= 0) return;
+    final scale = (targetScale ?? _currentScale)
+        .clamp(_minZoomScale, _maxZoomScale)
+        .toDouble();
+    final scaledW = kUnifiedPageWidth * scale;
+    final scaledH = _canvasState.pageConfig.pageHeight * scale;
+    final dx = (viewportWidth - scaledW) / 2.0;
+    final currentTy = _viewportController.value.getTranslation().y;
+    final double dy;
+    if (viewportHeight > 0 && scaledH <= viewportHeight - 24.0) {
+      dy = (viewportHeight - scaledH) / 2.0;
+    } else if (resetTop) {
+      dy = 12.0;
+    } else {
+      final minTy = viewportHeight > 0
+          ? math.min(12.0, viewportHeight - scaledH - 24.0)
+          : -scaledH + 180.0;
+      dy = (currentTy > 32.0 || currentTy < minTy)
+          ? 12.0
+          : currentTy.clamp(minTy, 12.0).toDouble();
+    }
     final matrix = Matrix4.identity()
-      ..translateByDouble(dx, 12.0, 0.0, 1.0)
+      ..translateByDouble(dx, dy, 0.0, 1.0)
       ..scaleByDouble(scale, scale, 1.0, 1.0);
     _viewportController.value = matrix;
-    _currentScale = scale;
+    if ((_currentScale - scale).abs() > 0.001 && mounted) {
+      setState(() => _currentScale = scale);
+    } else {
+      _currentScale = scale;
+    }
   }
 
-  void _zoomBy(double factor, double viewportWidth) {
-    final nextScale = (_currentScale * factor).clamp(0.35, 4.0);
+  void _zoomBy(double factor, double viewportWidth, [double? viewportHeight]) {
+    if (viewportWidth <= 0) return;
+    final vh = viewportHeight ?? _lastViewportHeight;
+    final oldScale = _viewportController.value.getMaxScaleOnAxis();
+    final nextScale = (oldScale * factor)
+        .clamp(_minZoomScale, _maxZoomScale)
+        .toDouble();
     final currentTx = _viewportController.value.getTranslation();
-    final dx = nextScale * kUnifiedPageWidth <= viewportWidth
-        ? (viewportWidth - kUnifiedPageWidth * nextScale) / 2
-        : currentTx.x;
+    final scaledW = kUnifiedPageWidth * nextScale;
+    final scaledH = _canvasState.pageConfig.pageHeight * nextScale;
+
+    final double nextX;
+    if (scaledW <= viewportWidth) {
+      nextX = (viewportWidth - scaledW) / 2.0;
+    } else {
+      final centerX = viewportWidth / 2.0;
+      final sceneX = (centerX - currentTx.x) / oldScale;
+      nextX = centerX - sceneX * nextScale;
+    }
+
+    final double nextY;
+    if (vh > 0 && scaledH <= vh - 24.0) {
+      nextY = (vh - scaledH) / 2.0;
+    } else if (vh > 0) {
+      final centerY = vh / 2.0;
+      final sceneY = (centerY - currentTx.y) / oldScale;
+      final minY = math.min(12.0, vh - scaledH - 24.0);
+      nextY = (centerY - sceneY * nextScale).clamp(minY, 40.0).toDouble();
+    } else {
+      nextY = currentTx.y;
+    }
+
     final matrix = Matrix4.identity()
-      ..translateByDouble(dx, currentTx.y, 0.0, 1.0)
+      ..translateByDouble(nextX, nextY, 0.0, 1.0)
       ..scaleByDouble(nextScale, nextScale, 1.0, 1.0);
     _viewportController.value = matrix;
+    if (mounted) {
+      setState(() => _currentScale = nextScale);
+    }
   }
 
-  void _handleDesktopScroll(PointerScrollEvent event, double viewportWidth) {
+  void _handleDesktopScroll(
+    PointerScrollEvent event,
+    double viewportWidth,
+    double viewportHeight,
+  ) {
     final ctrlOrMeta = HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
     if (ctrlOrMeta) {
-      _zoomBy(event.scrollDelta.dy < 0 ? 1.12 : 0.89, viewportWidth);
+      _zoomBy(
+        event.scrollDelta.dy < 0 ? 1.12 : 0.88,
+        viewportWidth,
+        viewportHeight,
+      );
       return;
     }
     final m = _viewportController.value.clone();
     final t = m.getTranslation();
     final scale = m.getMaxScaleOnAxis();
-    final maxScrollUp = 40.0;
-    final minY = -(_canvasState.pageConfig.pageHeight * scale) + 180;
-    final nextY = (t.y - event.scrollDelta.dy)
-        .clamp(math.min(minY, 0.0), maxScrollUp)
-        .toDouble();
-    final nextX = t.x - event.scrollDelta.dx;
+    final scaledH = _canvasState.pageConfig.pageHeight * scale;
+    final scaledW = kUnifiedPageWidth * scale;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final dxDelta = shift ? event.scrollDelta.dy : event.scrollDelta.dx;
+    final dyDelta = shift ? 0.0 : event.scrollDelta.dy;
+
+    final minY = viewportHeight > 0
+        ? math.min(12.0, viewportHeight - scaledH - 60.0)
+        : -scaledH + 180.0;
+    final nextY = (t.y - dyDelta).clamp(minY, 40.0).toDouble();
+    final double nextX;
+    if (scaledW <= viewportWidth) {
+      nextX = (viewportWidth - scaledW) / 2.0;
+    } else {
+      final minX = viewportWidth - scaledW - 60.0;
+      nextX = (t.x - dxDelta).clamp(minX, 60.0).toDouble();
+    }
     m.setTranslationRaw(nextX, nextY, 0);
     _viewportController.value = m;
+  }
+
+  void _nudgeSelectedImage(double dx, double dy) {
+    final id = _selectedFloatingImageId;
+    if (id == null) return;
+    final idx = _canvasState.floatingImages.indexWhere((i) => i.id == id);
+    if (idx < 0) return;
+    final item = _canvasState.floatingImages[idx];
+    if (item.locked) return;
+    final updated = item.copyWith(
+      x: (item.x + dx).clamp(0.0, kUnifiedPageWidth - 48.0).toDouble(),
+      y: (item.y + dy).clamp(0.0, 23000.0).toDouble(),
+    );
+    final next = List<FloatingImageItem>.of(_canvasState.floatingImages);
+    next[idx] = updated;
+    _onFloatingImagesChanged(next);
+  }
+
+  void _rotateSelectedImageBy(double deltaRadians) {
+    final id = _selectedFloatingImageId;
+    if (id == null) return;
+    final idx = _canvasState.floatingImages.indexWhere((i) => i.id == id);
+    if (idx < 0) return;
+    final item = _canvasState.floatingImages[idx];
+    if (item.locked) return;
+    final updated = item.copyWith(rotation: item.rotation + deltaRadians);
+    final next = List<FloatingImageItem>.of(_canvasState.floatingImages);
+    next[idx] = updated;
+    _onFloatingImagesChanged(next);
+  }
+
+  void _handleEscape() {
+    if (_mode == CanvasEditorMode.draw) {
+      if (_inkController.selectedIds.isNotEmpty) {
+        _inkController.setSelectedIds(const {});
+      } else {
+        _setMode(CanvasEditorMode.text);
+      }
+      return;
+    }
+    if (_mode == CanvasEditorMode.objects) {
+      if (_selectedFloatingImageId != null) {
+        setState(() => _selectedFloatingImageId = null);
+      } else {
+        _setMode(CanvasEditorMode.text);
+      }
+    }
   }
 
   Future<void> _export(ExportFormat format) async {
@@ -629,8 +799,66 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
         ? 82.0
         : 40.0;
 
+    final lineMetrics = PaperLineMetrics.compute(
+      config: pageConfig,
+      requestedFontSize: fontSize,
+      headerHeight: _headerHeight,
+    );
+
+    void zoomInShortcut() => _zoomBy(1.15, _lastViewportWidth, _lastViewportHeight);
+    void zoomOutShortcut() => _zoomBy(0.87, _lastViewportWidth, _lastViewportHeight);
+    void resetCenterShortcut() =>
+        _fitViewport(_lastViewportWidth, viewportHeight: _lastViewportHeight);
+    void centerOnlyShortcut() =>
+        _centerViewport(_lastViewportWidth, _lastViewportHeight);
+
     return CallbackShortcuts(
       bindings: {
+        // Modos da folha unificada (ativos em qualquer modo)
+        const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () =>
+            _setMode(CanvasEditorMode.text),
+        const SingleActivator(LogicalKeyboardKey.digit2, alt: true): () =>
+            _setMode(CanvasEditorMode.draw),
+        const SingleActivator(LogicalKeyboardKey.digit3, alt: true): () =>
+            _setMode(CanvasEditorMode.objects),
+        // Zoom e centralização da folha (ativos em qualquer modo)
+        const SingleActivator(LogicalKeyboardKey.equal, control: true):
+            zoomInShortcut,
+        const SingleActivator(LogicalKeyboardKey.equal, meta: true):
+            zoomInShortcut,
+        const SingleActivator(LogicalKeyboardKey.add, control: true):
+            zoomInShortcut,
+        const SingleActivator(LogicalKeyboardKey.numpadAdd, control: true):
+            zoomInShortcut,
+        const SingleActivator(LogicalKeyboardKey.minus, control: true):
+            zoomOutShortcut,
+        const SingleActivator(LogicalKeyboardKey.minus, meta: true):
+            zoomOutShortcut,
+        const SingleActivator(LogicalKeyboardKey.numpadSubtract, control: true):
+            zoomOutShortcut,
+        const SingleActivator(LogicalKeyboardKey.digit0, control: true):
+            resetCenterShortcut,
+        const SingleActivator(LogicalKeyboardKey.digit0, meta: true):
+            resetCenterShortcut,
+        const SingleActivator(LogicalKeyboardKey.numpad0, control: true):
+            resetCenterShortcut,
+        const SingleActivator(LogicalKeyboardKey.keyC, alt: true):
+            centerOnlyShortcut,
+        const SingleActivator(
+          LogicalKeyboardKey.keyP,
+          control: true,
+          shift: true,
+        ): () => unawaited(_openPaperSheet()),
+        const SingleActivator(
+          LogicalKeyboardKey.keyP,
+          meta: true,
+          shift: true,
+        ): () => unawaited(_openPaperSheet()),
+        const SingleActivator(LogicalKeyboardKey.slash, control: true): () =>
+            unawaited(showEditorShortcutsDialog(context)),
+        const SingleActivator(LogicalKeyboardKey.slash, meta: true): () =>
+            unawaited(showEditorShortcutsDialog(context)),
+        // Atalhos dedicados do modo Caneta / Desenho
         if (_mode == CanvasEditorMode.draw) ...{
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
               _inkController.undo,
@@ -648,15 +876,73 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
             meta: true,
             shift: true,
           ): _inkController.redo,
+          const SingleActivator(LogicalKeyboardKey.keyP): () =>
+              _inkController.setTool(PageInkTool.pen),
+          const SingleActivator(LogicalKeyboardKey.keyT): () =>
+              _inkController.setTool(PageInkTool.fountain),
+          const SingleActivator(LogicalKeyboardKey.keyL): () =>
+              _inkController.setTool(PageInkTool.pencil),
+          const SingleActivator(LogicalKeyboardKey.keyM): () =>
+              _inkController.setTool(PageInkTool.marker),
+          const SingleActivator(LogicalKeyboardKey.keyG): () =>
+              _inkController.setTool(PageInkTool.fill),
+          const SingleActivator(LogicalKeyboardKey.keyE): () =>
+              _inkController.setTool(
+                _inkController.tool == PageInkTool.eraserStroke
+                    ? PageInkTool.eraserPrecision
+                    : PageInkTool.eraserStroke,
+              ),
+          const SingleActivator(LogicalKeyboardKey.keyS): () =>
+              _inkController.setTool(PageInkTool.select),
+          const SingleActivator(LogicalKeyboardKey.keyR): () =>
+              _inkController.setTool(PageInkTool.ruler),
+          const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+              _inkController.setWidth(_inkController.width - 1.5),
+          const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+              _inkController.setWidth(_inkController.width + 1.5),
+          const SingleActivator(LogicalKeyboardKey.keyD, control: true): () =>
+              _inkController.duplicateSelection(pageBounds),
+          const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () =>
+              _inkController.duplicateSelection(pageBounds),
+        },
+        // Atalhos dedicados do modo Mover imagens
+        if (_mode == CanvasEditorMode.objects) ...{
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              _nudgeSelectedImage(-4, 0),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              _nudgeSelectedImage(4, 0),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+              _nudgeSelectedImage(0, -4),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+              _nudgeSelectedImage(0, 4),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
+              () => _nudgeSelectedImage(-16, 0),
+          const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
+              () => _nudgeSelectedImage(16, 0),
+          const SingleActivator(LogicalKeyboardKey.arrowUp, shift: true): () =>
+              _nudgeSelectedImage(0, -16),
+          const SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
+              () => _nudgeSelectedImage(0, 16),
+          const SingleActivator(LogicalKeyboardKey.keyQ): () =>
+              _rotateSelectedImageBy(-math.pi / 12),
+          const SingleActivator(LogicalKeyboardKey.keyE): () =>
+              _rotateSelectedImageBy(math.pi / 12),
+          const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+              _rotateSelectedImageBy(-math.pi / 12),
+          const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+              _rotateSelectedImageBy(math.pi / 12),
         },
         if (_mode != CanvasEditorMode.text) ...{
           const SingleActivator(LogicalKeyboardKey.delete):
               _deleteActiveSelection,
           const SingleActivator(LogicalKeyboardKey.backspace):
               _deleteActiveSelection,
+          const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
         },
       },
-      child: Column(
+      child: Focus(
+        focusNode: _canvasFocusNode,
+        child: Column(
         children: [
           _EditorHeaderBar(
             note: note,
@@ -668,6 +954,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
             mode: _mode,
             onModeChanged: _setMode,
             onOpenPaperSettings: _openPaperSheet,
+            onShowShortcuts: () => unawaited(showEditorShortcutsDialog(context)),
             onBack: () async {
               await _flushPendingSaves();
               if (context.mounted && _saveStatus == SaveStatus.saved) {
@@ -731,18 +1018,18 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final vw = constraints.maxWidth;
+                  final vh = constraints.maxHeight;
+                  _lastViewportHeight = vh;
                   if (!_viewportInitialized ||
                       (_lastViewportWidth - vw).abs() > 80) {
                     _lastViewportWidth = vw;
                     _viewportInitialized = true;
                     WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) _fitViewport(vw);
+                      if (mounted) _fitViewport(vw, viewportHeight: vh);
                     });
+                  } else {
+                    _lastViewportWidth = vw;
                   }
-
-                  final fitScale = ((vw - (isCompact ? 12 : 32)) /
-                          kUnifiedPageWidth)
-                      .clamp(0.35, 1.0);
 
                   final sheet = Container(
                     width: kUnifiedPageWidth,
@@ -771,6 +1058,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                             painter: PaperBackgroundPainter(
                               config: pageConfig,
                               themeSurface: theme.colorScheme.surface,
+                              firstLineY: lineMetrics.firstRuledLineY,
                             ),
                           ),
                         ),
@@ -789,117 +1077,136 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Padding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    horizontalPad,
-                                    20,
-                                    32,
-                                    4,
-                                  ),
-                                  child: TextField(
-                                    controller: _titleController,
-                                    focusNode: _titleFocusNode,
-                                    readOnly: _mode != CanvasEditorMode.text,
-                                    style: pageTheme.textTheme.headlineSmall
-                                        ?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: pageConfig.resolveForeground(
-                                        theme.colorScheme.surface,
-                                      ),
-                                    ),
-                                    maxLines: 2,
-                                    minLines: 1,
-                                    decoration: InputDecoration(
-                                      hintText: 'Título da nota',
-                                      hintStyle: TextStyle(
-                                        color:
-                                            pageConfig.resolveMutedForeground(
-                                          theme.colorScheme.surface,
+                                _MeasureHeight(
+                                  onHeight: (h) {
+                                    if ((_headerHeight - h).abs() > 0.5 &&
+                                        mounted) {
+                                      setState(() => _headerHeight = h);
+                                    }
+                                  },
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Padding(
+                                        padding: EdgeInsets.fromLTRB(
+                                          horizontalPad,
+                                          20,
+                                          32,
+                                          4,
+                                        ),
+                                        child: TextField(
+                                          controller: _titleController,
+                                          focusNode: _titleFocusNode,
+                                          readOnly:
+                                              _mode != CanvasEditorMode.text,
+                                          style: pageTheme
+                                              .textTheme.headlineSmall
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                            color: pageConfig.resolveForeground(
+                                              theme.colorScheme.surface,
+                                            ),
+                                          ),
+                                          maxLines: 2,
+                                          minLines: 1,
+                                          decoration: InputDecoration(
+                                            hintText: 'Título da nota',
+                                            hintStyle: TextStyle(
+                                              color: pageConfig
+                                                  .resolveMutedForeground(
+                                                theme.colorScheme.surface,
+                                              ),
+                                            ),
+                                            filled: false,
+                                            border: InputBorder.none,
+                                            contentPadding: EdgeInsets.zero,
+                                          ),
+                                          onChanged: _scheduleSaveTitle,
                                         ),
                                       ),
-                                      filled: false,
-                                      border: InputBorder.none,
-                                      contentPadding: EdgeInsets.zero,
-                                    ),
-                                    onChanged: _scheduleSaveTitle,
+                                      if (note != null)
+                                        Padding(
+                                          padding: EdgeInsets.fromLTRB(
+                                            horizontalPad,
+                                            4,
+                                            32,
+                                            4,
+                                          ),
+                                          child: Wrap(
+                                            spacing: 6,
+                                            runSpacing: 6,
+                                            children: [
+                                              ...note.tags.map((tag) {
+                                                return InputChip(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  avatar: CircleAvatar(
+                                                    backgroundColor:
+                                                        SubjectPalette.parseHex(
+                                                      tag.colorHex,
+                                                    ),
+                                                    radius: 4,
+                                                  ),
+                                                  label: Text('#${tag.name}'),
+                                                  onDeleted: () => unawaited(
+                                                    _removeTag(note, tag.id),
+                                                  ),
+                                                );
+                                              }),
+                                              ActionChip(
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                avatar: const Icon(
+                                                  LucideIcons.tag,
+                                                  size: 13,
+                                                ),
+                                                label: const Text('+ Tag'),
+                                                onPressed: () =>
+                                                    showTagPickerDialog(
+                                                  context,
+                                                  noteId: note.id,
+                                                  initialSelectedIds: note.tags
+                                                      .map((t) => t.id)
+                                                      .toSet(),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      const SizedBox(height: 6),
+                                    ],
                                   ),
                                 ),
-                                if (note != null)
-                                  Padding(
-                                    padding: EdgeInsets.fromLTRB(
-                                      horizontalPad,
-                                      4,
-                                      32,
-                                      4,
-                                    ),
-                                    child: Wrap(
-                                      spacing: 6,
-                                      runSpacing: 6,
-                                      children: [
-                                        ...note.tags.map((tag) {
-                                          return InputChip(
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            avatar: CircleAvatar(
-                                              backgroundColor:
-                                                  SubjectPalette.parseHex(
-                                                tag.colorHex,
-                                              ),
-                                              radius: 4,
-                                            ),
-                                            label: Text('#${tag.name}'),
-                                            onDeleted: () => unawaited(
-                                              _removeTag(note, tag.id),
-                                            ),
-                                          );
-                                        }),
-                                        ActionChip(
-                                          visualDensity: VisualDensity.compact,
-                                          avatar: const Icon(
-                                            LucideIcons.tag,
-                                            size: 13,
-                                          ),
-                                          label: const Text('+ Tag'),
-                                          onPressed: () => showTagPickerDialog(
-                                            context,
-                                            noteId: note.id,
-                                            initialSelectedIds: note.tags
-                                                .map((t) => t.id)
-                                                .toSet(),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                const SizedBox(height: 6),
+                                SizedBox(height: lineMetrics.editorTopPadding),
                                 Expanded(
                                   child: IgnorePointer(
                                     ignoring: _mode != CanvasEditorMode.text,
                                     child: AppFlowyEditor(
                                       key: ValueKey(
-                                        'editor-${widget.noteId}-$isDarkPaper',
+                                        'editor-${widget.noteId}-$isDarkPaper-'
+                                        '${pageConfig.paper.key}-'
+                                        '${pageConfig.lineSpacing.round()}-'
+                                        '${fontSize.round()}',
                                       ),
                                       editorState: editorState,
                                       editable: _mode == CanvasEditorMode.text,
+                                      footer: const SizedBox(height: 80),
                                       editorStyle: _buildEditorStyle(
                                         pageTheme,
                                         pageConfig,
                                         theme.colorScheme.surface,
                                         isCompact,
-                                        fontSize,
+                                        lineMetrics,
                                         horizontalPad,
                                       ),
-                                      blockComponentBuilders: {
-                                        ...standardBlockComponentBuilderMap,
-                                        'study_image': mediaBuilder,
-                                        'study_video': mediaBuilder,
-                                        drawingNodeType:
-                                            DrawingBlockBuilder(editorState),
-                                        CodeBlockKeys.type:
-                                            CodeBlockComponentBuilder(
-                                          editorState: editorState,
-                                        ),
-                                      },
+                                      blockComponentBuilders:
+                                          _buildBlockComponentBuilders(
+                                        mediaBuilder,
+                                        editorState,
+                                        lineMetrics,
+                                      ),
                                       characterShortcutEvents:
                                           studyEditorCharacterShortcuts,
                                       commandShortcutEvents:
@@ -954,39 +1261,51 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                   return media.dropArea(
                     Stack(
                       children: [
-                        Listener(
-                          onPointerSignal: (signal) {
-                            if (signal is PointerScrollEvent) {
-                              _handleDesktopScroll(signal, vw);
-                            }
-                          },
-                          child: InteractiveViewer(
-                            transformationController: _viewportController,
-                            constrained: false,
-                            minScale: math.min(0.35, fitScale),
-                            maxScale: 4.0,
-                            boundaryMargin: const EdgeInsets.all(120),
-                            panEnabled: _mode != CanvasEditorMode.draw ||
-                                !_inkController.drawWithFinger,
-                            scaleEnabled: true,
+                        InteractiveViewer(
+                          transformationController: _viewportController,
+                          constrained: false,
+                          minScale: _minZoomScale,
+                          maxScale: _maxZoomScale,
+                          boundaryMargin: EdgeInsets.symmetric(
+                            horizontal: math.max(vw, 900.0),
+                            vertical: math.max(vh, 700.0),
+                          ),
+                          panEnabled: _mode != CanvasEditorMode.draw ||
+                              !_inkController.drawWithFinger,
+                          scaleEnabled: true,
+                          child: Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerSignal: (signal) {
+                              if (signal is PointerScrollEvent) {
+                                GestureBinding.instance.pointerSignalResolver
+                                    .register(
+                                  signal,
+                                  (_) => _handleDesktopScroll(signal, vw, vh),
+                                );
+                              }
+                            },
                             child: Padding(
                               padding: const EdgeInsets.only(bottom: 80),
                               child: sheet,
                             ),
                           ),
                         ),
-                        // Controles discretos de zoom (essenciais no Mobile/Android e Desktop)
+                        // Controles de zoom + centralização (Mobile e Desktop, todos os modos)
                         Positioned(
                           right: 12,
                           bottom: 12,
                           child: _ZoomPill(
                             scale: _currentScale,
-                            isCompact: isCompact,
-                            onZoomOut: () => _zoomBy(0.85, vw),
-                            onZoomIn: () => _zoomBy(1.18, vw),
-                            onFit: () => _fitViewport(vw),
-                            onReset100: () =>
-                                _fitViewport(vw, forceOneToOne: true),
+                            onZoomOut: () => _zoomBy(0.85, vw, vh),
+                            onZoomIn: () => _zoomBy(1.18, vw, vh),
+                            onCenter: () => _centerViewport(vw, vh),
+                            onFit: () =>
+                                _fitViewport(vw, viewportHeight: vh),
+                            onReset100: () => _fitViewport(
+                              vw,
+                              viewportHeight: vh,
+                              forceOneToOne: true,
+                            ),
                           ),
                         ),
                       ],
@@ -999,7 +1318,62 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
           if (isCompact) activeToolbar,
         ],
       ),
+      ),
     );
+  }
+
+  Map<String, BlockComponentBuilder> _buildBlockComponentBuilders(
+    MediaBlockBuilder mediaBuilder,
+    EditorState editorState,
+    PaperLineMetrics lineMetrics,
+  ) {
+    final builders = <String, BlockComponentBuilder>{
+      ...standardBlockComponentBuilderMap,
+    };
+    if (lineMetrics.alignToLines) {
+      final zeroPadConfig = standardBlockComponentConfiguration.copyWith(
+        padding: (_) => EdgeInsets.zero,
+      );
+      builders[ParagraphBlockKeys.type] = ParagraphBlockComponentBuilder(
+        configuration: zeroPadConfig.copyWith(
+          placeholderText: (_) => ' ',
+        ),
+      );
+      builders[TodoListBlockKeys.type] = TodoListBlockComponentBuilder(
+        configuration: zeroPadConfig,
+        toggleChildrenTriggers: const [
+          LogicalKeyboardKey.shift,
+          LogicalKeyboardKey.shiftLeft,
+          LogicalKeyboardKey.shiftRight,
+        ],
+      );
+      builders[BulletedListBlockKeys.type] = BulletedListBlockComponentBuilder(
+        configuration: zeroPadConfig,
+      );
+      builders[NumberedListBlockKeys.type] = NumberedListBlockComponentBuilder(
+        configuration: zeroPadConfig,
+      );
+      builders[QuoteBlockKeys.type] = QuoteBlockComponentBuilder(
+        configuration: zeroPadConfig,
+      );
+      builders[HeadingBlockKeys.type] = HeadingBlockComponentBuilder(
+        configuration: zeroPadConfig,
+        textStyleBuilder: lineMetrics.headingTextStyle,
+      );
+      builders[DividerBlockKeys.type] = DividerBlockComponentBuilder(
+        configuration: standardBlockComponentConfiguration.copyWith(
+          padding: (_) => EdgeInsets.symmetric(
+            vertical: lineMetrics.dividerVerticalPadding,
+          ),
+        ),
+      );
+    }
+    builders['study_image'] = mediaBuilder;
+    builders['study_video'] = mediaBuilder;
+    builders[drawingNodeType] = DrawingBlockBuilder(editorState);
+    builders[CodeBlockKeys.type] =
+        CodeBlockComponentBuilder(editorState: editorState);
+    return builders;
   }
 
   EditorStyle _buildEditorStyle(
@@ -1007,25 +1381,27 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     NotePageConfig pageConfig,
     Color themeSurface,
     bool isCompact,
-    double fontSize,
+    PaperLineMetrics lineMetrics,
     double leftPad,
   ) {
     final fg = pageConfig.resolveForeground(themeSurface);
     final textConfig = TextStyleConfiguration(
       text: TextStyle(
-        fontSize: fontSize,
-        height: pageConfig.paper == DrawingPaperStyle.lined
-            ? (pageConfig.lineSpacing / fontSize).clamp(1.35, 2.4)
-            : 1.55,
+        fontSize: lineMetrics.fontSize,
+        height: lineMetrics.lineHeightRatio,
         color: fg,
       ),
+      lineHeight: lineMetrics.lineHeightRatio,
+      applyHeightToFirstAscent: lineMetrics.alignToLines,
+      applyHeightToLastDescent: lineMetrics.alignToLines,
+      leadingDistribution: TextLeadingDistribution.even,
       bold: const TextStyle(fontWeight: FontWeight.w700),
       italic: const TextStyle(fontStyle: FontStyle.italic),
       underline: const TextStyle(decoration: TextDecoration.underline),
       strikethrough: const TextStyle(decoration: TextDecoration.lineThrough),
       code: TextStyle(
         fontFamily: 'monospace',
-        fontSize: fontSize - 1.5,
+        fontSize: math.max(12.0, lineMetrics.fontSize - 1.5),
         color: pageTheme.colorScheme.primary,
         backgroundColor: pageTheme.colorScheme.surfaceContainerHighest,
       ),
@@ -1034,7 +1410,10 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
         decoration: TextDecoration.underline,
       ),
     );
-    final padding = EdgeInsets.fromLTRB(leftPad, 8, 32, 80);
+    // `editorStyle.padding` é aplicado pelo AppFlowyEditor a CADA bloco da
+    // lista; manter vertical = 0 evita pular linhas entre parágrafos (o espaço
+    // final da folha fica no `footer`).
+    final padding = EdgeInsets.fromLTRB(leftPad, 0, 32, 0);
     return isCompact
         ? EditorStyle.mobile(
             padding: padding,
@@ -1050,6 +1429,39 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                 pageTheme.colorScheme.primary.withValues(alpha: 0.22),
             textStyleConfiguration: textConfig,
           );
+  }
+}
+
+/// Mede a altura real do cabeçalho da folha (título + tags) para alinhar a
+/// primeira linha do texto exatamente sobre a pauta/grade/pontilhado.
+class _MeasureHeight extends StatefulWidget {
+  const _MeasureHeight({required this.onHeight, required this.child});
+
+  final ValueChanged<double> onHeight;
+  final Widget child;
+
+  @override
+  State<_MeasureHeight> createState() => _MeasureHeightState();
+}
+
+class _MeasureHeightState extends State<_MeasureHeight> {
+  double? _lastHeight;
+
+  void _reportHeight() {
+    if (!mounted) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final h = box.size.height;
+    if (_lastHeight == null || (_lastHeight! - h).abs() > 0.5) {
+      _lastHeight = h;
+      widget.onHeight(h);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reportHeight());
+    return widget.child;
   }
 }
 
@@ -1128,17 +1540,17 @@ class _ObjectsModeBar extends StatelessWidget {
 class _ZoomPill extends StatelessWidget {
   const _ZoomPill({
     required this.scale,
-    required this.isCompact,
     required this.onZoomOut,
     required this.onZoomIn,
+    required this.onCenter,
     required this.onFit,
     required this.onReset100,
   });
 
   final double scale;
-  final bool isCompact;
   final VoidCallback onZoomOut;
   final VoidCallback onZoomIn;
+  final VoidCallback onCenter;
   final VoidCallback onFit;
   final VoidCallback onReset100;
 
@@ -1148,22 +1560,23 @@ class _ZoomPill extends StatelessWidget {
     return Material(
       elevation: 3,
       borderRadius: BorderRadius.circular(20),
-      color: theme.colorScheme.surface.withValues(alpha: 0.92),
+      color: theme.colorScheme.surface.withValues(alpha: 0.94),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!isCompact)
-            IconButton(
-              tooltip: 'Diminuir zoom',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(LucideIcons.zoomOut, size: 15),
-              onPressed: onZoomOut,
-            ),
+          IconButton(
+            tooltip: 'Diminuir zoom (Ctrl+-)',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(LucideIcons.zoomOut, size: 15),
+            onPressed: onZoomOut,
+          ),
           TextButton(
             style: TextButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(44, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(42, 32),
             ),
             onPressed: (scale - 1.0).abs() < 0.05 ? onFit : onReset100,
             child: Text(
@@ -1172,20 +1585,29 @@ class _ZoomPill extends StatelessWidget {
                   ?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
-          if (isCompact)
-            IconButton(
-              tooltip: 'Ajustar folha à tela',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(LucideIcons.maximize2, size: 14),
-              onPressed: onFit,
+          IconButton(
+            tooltip: 'Aumentar zoom (Ctrl++)',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(LucideIcons.zoomIn, size: 15),
+            onPressed: onZoomIn,
+          ),
+          SizedBox(
+            height: 18,
+            child: VerticalDivider(
+              width: 6,
+              color: theme.colorScheme.outlineVariant,
             ),
-          if (!isCompact)
-            IconButton(
-              tooltip: 'Aumentar zoom',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(LucideIcons.zoomIn, size: 15),
-              onPressed: onZoomIn,
-            ),
+          ),
+          IconButton(
+            tooltip: 'Centralizar folha (Alt+C)',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(LucideIcons.locateFixed, size: 15),
+            onPressed: onCenter,
+          ),
         ],
       ),
     );
@@ -1203,6 +1625,7 @@ class _EditorHeaderBar extends StatelessWidget {
     required this.mode,
     required this.onModeChanged,
     required this.onOpenPaperSettings,
+    required this.onShowShortcuts,
     required this.onBack,
     required this.onToggleFocus,
     required this.onManageTags,
@@ -1221,6 +1644,7 @@ class _EditorHeaderBar extends StatelessWidget {
   final CanvasEditorMode mode;
   final ValueChanged<CanvasEditorMode> onModeChanged;
   final VoidCallback onOpenPaperSettings;
+  final VoidCallback onShowShortcuts;
   final VoidCallback onBack;
   final VoidCallback onToggleFocus;
   final VoidCallback? onManageTags;
@@ -1292,21 +1716,21 @@ class _EditorHeaderBar extends StatelessWidget {
           ],
           // Seletor rápido de modo da folha unificada: Texto / Desenhar / Mover
           _ModeChipBtn(
-            tooltip: 'Modo Texto',
+            tooltip: 'Modo Texto (Alt+1)',
             icon: LucideIcons.type,
             label: isCompact ? null : 'Texto',
             selected: mode == CanvasEditorMode.text,
             onTap: () => onModeChanged(CanvasEditorMode.text),
           ),
           _ModeChipBtn(
-            tooltip: 'Modo Desenhar sobre a folha',
+            tooltip: 'Modo Desenhar sobre a folha (Alt+2)',
             icon: LucideIcons.penTool,
             label: isCompact ? null : 'Caneta',
             selected: mode == CanvasEditorMode.draw,
             onTap: () => onModeChanged(CanvasEditorMode.draw),
           ),
           _ModeChipBtn(
-            tooltip: 'Modo Mover imagens',
+            tooltip: 'Modo Mover imagens (Alt+3)',
             icon: LucideIcons.move,
             label: isCompact ? null : 'Mover',
             selected: mode == CanvasEditorMode.objects,
@@ -1314,7 +1738,7 @@ class _EditorHeaderBar extends StatelessWidget {
           ),
           const Spacer(),
           IconButton(
-            tooltip: 'Papel e cor de fundo',
+            tooltip: 'Papel e cor de fundo (Ctrl+Shift+P)',
             visualDensity: VisualDensity.compact,
             icon: const Icon(LucideIcons.notebookText, size: 18),
             onPressed: onOpenPaperSettings,
@@ -1345,6 +1769,8 @@ class _EditorHeaderBar extends StatelessWidget {
               switch (v) {
                 case 'paper':
                   onOpenPaperSettings();
+                case 'shortcuts':
+                  onShowShortcuts();
                 case 'tags':
                   onManageTags?.call();
                 case 'pin':
@@ -1363,6 +1789,10 @@ class _EditorHeaderBar extends StatelessWidget {
               const PopupMenuItem(
                 value: 'paper',
                 child: Text('Papel e cor de fundo'),
+              ),
+              const PopupMenuItem(
+                value: 'shortcuts',
+                child: Text('Atalhos de teclado'),
               ),
               const PopupMenuItem(value: 'tags', child: Text('Gerenciar tags')),
               PopupMenuItem(

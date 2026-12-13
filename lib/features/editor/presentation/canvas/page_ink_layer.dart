@@ -18,6 +18,7 @@ enum PageInkTool {
   fountain('fountain', 'Caneta tinteiro'),
   pencil('pencil', 'Lápis'),
   marker('marker', 'Marca-texto'),
+  fill('fill', 'Balde (preencher forma)'),
   eraserStroke('eraser_stroke', 'Borracha de traço'),
   eraserPrecision('eraser_precision', 'Borracha de precisão'),
   select('select', 'Selecionar e mover'),
@@ -93,6 +94,7 @@ class PageInkController extends ChangeNotifier {
 
   void setTool(PageInkTool next) {
     if (_tool == next) return;
+    final previous = _tool;
     _tool = next;
     _selectedIds = const {};
     if (next == PageInkTool.marker) {
@@ -104,6 +106,8 @@ class PageInkController extends ChangeNotifier {
     } else if (next == PageInkTool.pencil) {
       _opacity = 0.72;
       if (_width > 12) _width = 4.0;
+    } else if (next == PageInkTool.fill) {
+      if (previous == PageInkTool.marker) _opacity = 1.0;
     } else if (next == PageInkTool.pen || next == PageInkTool.fountain) {
       _opacity = 1.0;
       if (_width > 14) _width = 4.5;
@@ -224,6 +228,106 @@ class PageInkController extends ChangeNotifier {
     if (_strokes.isEmpty) return;
     _selectedIds = const {};
     commitStrokes(const []);
+  }
+
+  /// Preenche com a cor e opacidade atuais a menor forma fechada que contém
+  /// [tap]. O preenchimento é salvo como um traço vetorial (`tool == 'fill'`)
+  /// inserido logo abaixo do contorno, mantendo o traço nítido por cima.
+  /// Se a forma já estiver preenchida, atualiza a cor/opacidade no lugar.
+  bool fillAt(Offset tap) {
+    int? bestOutlineIdx;
+    List<InkPoint>? bestLoop;
+    double bestOutlineArea = double.infinity;
+
+    for (var i = 0; i < _strokes.length; i++) {
+      final s = _strokes[i];
+      final loop = InkStroke.extractClosedLoop(s);
+      if (loop == null) continue;
+      final candidatePath = Path()
+        ..moveTo(loop.first.position.dx, loop.first.position.dy);
+      for (var k = 1; k < loop.length; k++) {
+        candidatePath.lineTo(loop[k].position.dx, loop[k].position.dy);
+      }
+      candidatePath.close();
+      if (!candidatePath.contains(tap)) continue;
+      final b = candidatePath.getBounds();
+      final area = b.width * b.height;
+      if (area <= bestOutlineArea) {
+        bestOutlineArea = area;
+        bestOutlineIdx = i;
+        bestLoop = loop;
+      }
+    }
+
+    int? bestFillIdx;
+    double bestFillArea = double.infinity;
+    for (var i = 0; i < _strokes.length; i++) {
+      final s = _strokes[i];
+      if (!s.isFill || !s.geometry.contains(tap)) continue;
+      final area = s.bounds.width * s.bounds.height;
+      if (area <= bestFillArea) {
+        bestFillArea = area;
+        bestFillIdx = i;
+      }
+    }
+
+    if (bestOutlineIdx != null && bestLoop != null) {
+      final outlineFill = InkStroke(
+        InkStroke.uuid.v4(),
+        'fill',
+        _color,
+        1.0,
+        bestLoop,
+        opacity: _opacity,
+      );
+      final targetBounds = outlineFill.bounds;
+
+      // Se já existe um preenchimento correspondente a este contorno, substitui.
+      int? existingMatch;
+      for (var i = _strokes.length - 1; i >= 0; i--) {
+        final s = _strokes[i];
+        if (!s.isFill) continue;
+        final b = s.bounds;
+        if ((b.left - targetBounds.left).abs() < 4 &&
+            (b.top - targetBounds.top).abs() < 4 &&
+            (b.width - targetBounds.width).abs() < 4 &&
+            (b.height - targetBounds.height).abs() < 4) {
+          existingMatch = i;
+          break;
+        }
+      }
+
+      final next = List<InkStroke>.of(_strokes);
+      if (existingMatch != null) {
+        next[existingMatch] = outlineFill;
+      } else {
+        next.insert(bestOutlineIdx, outlineFill);
+      }
+      _selectedIds = const {};
+      commitStrokes(next);
+      return true;
+    }
+
+    // Caso o contorno tenha sido apagado mas o preenchimento continue lá,
+    // permite recolorir o preenchimento diretamente.
+    if (bestFillIdx != null) {
+      final prev = _strokes[bestFillIdx];
+      final recolored = InkStroke(
+        InkStroke.uuid.v4(),
+        'fill',
+        _color,
+        prev.width,
+        prev.points,
+        opacity: _opacity,
+      );
+      final next = List<InkStroke>.of(_strokes);
+      next[bestFillIdx] = recolored;
+      _selectedIds = const {};
+      commitStrokes(next);
+      return true;
+    }
+
+    return false;
   }
 }
 
@@ -453,9 +557,22 @@ class _PageInkLayerState extends State<PageInkLayer> {
 
     final effectiveTool = input.eraser
         ? PageInkTool.eraserStroke
-        : (widget.mode != CanvasEditorMode.draw && !_ctrl.tool.isBrush && !_ctrl.tool.isEraser
+        : (widget.mode != CanvasEditorMode.draw &&
+                !_ctrl.tool.isBrush &&
+                !_ctrl.tool.isEraser &&
+                _ctrl.tool != PageInkTool.fill
             ? PageInkTool.pen
             : _ctrl.tool);
+
+    if (effectiveTool == PageInkTool.fill) {
+      final filled = _ctrl.fillAt(input.point.position);
+      if (!filled) {
+        widget.onQuickShapeMessage?.call(
+          'Toque dentro de uma forma fechada para preencher',
+        );
+      }
+      return;
+    }
 
     setState(() {
       _activePointer = e.pointer;
@@ -795,7 +912,7 @@ class UnifiedInkStrokesPainter extends CustomPainter {
     final paint = Paint()
       ..color = Color(s.argb).withValues(alpha: s.opacity)
       ..isAntiAlias = true;
-    if (s.marker && !isDarkBackground) {
+    if ((s.marker || (s.isFill && s.opacity < 0.99)) && !isDarkBackground) {
       paint.blendMode = BlendMode.multiply;
     }
     canvas.drawPath(s.geometry, paint);
@@ -905,22 +1022,38 @@ class _UnifiedLiveInkPainter extends CustomPainter {
       canvas.restore();
     }
 
-    // 4. Cursor visual da caneta/borracha em hover (mesa digitalizadora)
+    // 4. Cursor visual da caneta/borracha/balde em hover (mesa digitalizadora)
     final hover = state._hoverPos;
     if (hover != null && state.widget.mode == CanvasEditorMode.draw) {
-      final radius = state._hoverEraser
-          ? math.max(8.0, ctrl.width * 1.4)
-          : math.max(2.5, ctrl.width * 0.55);
-      canvas.drawCircle(
-        hover,
-        radius,
-        Paint()
-          ..color = state._hoverEraser
-              ? const Color(0xAAEF4444)
-              : Color(ctrl.color).withValues(alpha: 0.65)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4,
-      );
+      if (ctrl.tool == PageInkTool.fill) {
+        canvas.drawCircle(
+          hover,
+          6.0,
+          Paint()..color = Color(ctrl.color).withValues(alpha: 0.45),
+        );
+        canvas.drawCircle(
+          hover,
+          6.0,
+          Paint()
+            ..color = Color(ctrl.color)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6,
+        );
+      } else {
+        final radius = state._hoverEraser
+            ? math.max(8.0, ctrl.width * 1.4)
+            : math.max(2.5, ctrl.width * 0.55);
+        canvas.drawCircle(
+          hover,
+          radius,
+          Paint()
+            ..color = state._hoverEraser
+                ? const Color(0xAAEF4444)
+                : Color(ctrl.color).withValues(alpha: 0.65)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      }
     }
   }
 

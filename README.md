@@ -15,11 +15,88 @@ Repositório oficial: [github.com/ottonluis15/StudyNotes](https://github.com/ott
 - **Tags globais** com cor, múltiplas tags por nota e filtros combináveis.
 - **Busca global instantânea (SQLite FTS5)** por título, conteúdo e tags, ignorando acentos (`matematica` encontra `Matemática`), além de **Command Palette (`Ctrl/Cmd + K`)** no desktop.
 
-### Editor multimodal
+### Editor unificado (Folha de Caderno + Imagens Livres + Desenho)
+Tudo funciona em uma **única folha unificada** com largura lógica consistente entre Windows, macOS, Linux, Android e iOS:
+
+- **Papel e cor de fundo personalizáveis**:
+  - Cores prontas: **Branco papel** (padrão `#FFFFFF`), Creme caderno, Cinza suave, Azul suave, Verde suave, Quadro escuro e **Seguir tema**, com contraste automático do texto e das linhas mesmo quando o app está no modo escuro.
+  - Estilos realistas: **Em branco**, **Pautado** (com linha vertical de margem opcional), **Quadriculado** e **Pontilhado**, com espaçamento configurável (`Estreito 24 px`, `Padrão 32 px`, `Largo 40 px`).
+  - **Modo caderno no texto**: nos estilos Pautado, Quadriculado e Pontilhado, o texto acompanha as linhas da folha — tanto na quebra automática quanto ao apertar `Enter`, avançando sempre para a linha imediatamente abaixo.
 - **Texto rico baseado em blocos**: títulos (H1–H3), negrito, itálico, sublinhado, tachado, listas, checklists, citações, blocos de código com linguagem, divisores e atalhos de teclado/Markdown.
-- **Imagens offline** (galeria, câmera no mobile, arrastar e colar no desktop) com redimensionamento, alinhamento, legendas e deduplicação local por SHA-256.
+- **Imagens livres na folha (estilo Photoshop / GoodNotes)**:
+  - Inserção via galeria, câmera (mobile), arrastar/soltar ou `Ctrl + V` (desktop), com deduplicação local por SHA-256.
+  - Arraste livre `(x, y)` sobre toda a folha, redimensionamento proporcional pelos 4 cantos (alvos táteis `44×44 dp` no Android), rotação suave com *snap* a cada 90° + botão rápido **Girar 90°**, controle de camada (*Trazer para frente* / *Enviar para trás*), trava de posição, legenda pesquisável na busca global FTS5 e migração em 1 clique de imagens antigas (*Soltar livre na folha*).
 - **Links de vídeo** (YouTube, Vimeo etc.) com player incorporado e marcação de **timestamps**.
-- **Escrita à mão e desenho** dentro da nota com suporte a **mesa digitalizadora** (Wacom, Huion, XP-Pen) e **stylus** (Apple Pencil, S-Pen): pressão, inclinação, rejeição de palma, folha lisa/pautada/quadriculada/pontilhada, caneta, marca-texto, borracha, seleção, régua, paleta, espessuras e desfazer/refazer, salvos em formato vetorial binário (`Float32` little-endian).
+- **Camada de escrita à mão e desenho sobre toda a folha (estilo Procreate / Krita enxuto)**:
+  - Desenhe, circule e grife diretamente por cima de texto, imagens e espaços livres, com suporte a **mesa digitalizadora** (Wacom, Huion, XP-Pen) e **stylus** (Apple Pencil, S-Pen): pressão, inclinação, rejeição de palma e auto-detecção de caneta mesmo no modo Texto.
+  - **4 pincéis**: Caneta esferográfica, Caneta tinteiro (caligráfica), Lápis e Marca-texto (translúcido com `BlendMode.multiply` em folhas claras para não encobrir o texto).
+  - **Balde de preenchimento vetorial**: preenche formas fechadas (incluindo formas aninhadas), mantendo o contorno nítido por cima e permitindo recolorir sem duplicar.
+  - **Ferramentas extras**: Estabilizador de traço (`Desligado`/`Suave`/`Forte`), **Formas inteligentes (QuickShape)** ao segurar a ponta parada (~450 ms) para retas/círculos/retângulos, **2 borrachas** (por traço inteiro e de precisão com recorte de pontos), seleção/mover/recolorir/duplicar, régua com *snap* de 45°, sliders de espessura e opacidade, e histórico de desfazer/refazer (60 níveis), salvos em formato vetorial binário (`Float32` little-endian).
+- **Zoom, centralização e ergonomia Mobile/Android**:
+  - Zoom de **25% a 400%** em todos os modos (`Texto`, `Caneta` e `Mover`), botão dedicado para **Centralizar folha**, pinça de 2 dedos, gestos **2 dedos = Desfazer** e **3 dedos = Refazer**, barra inferior alcançável pelo polegar e *bottom sheet* de pincéis e papel.
+
+---
+
+## Atalhos de teclado e gestos
+
+### Navegação geral (Desktop)
+| Ação | Atalho |
+|---|---|
+| Busca rápida (Command Palette) | `Ctrl / Cmd + K` |
+| Nova nota na matéria atual | `Ctrl / Cmd + N` |
+| Alternar modo foco | `Ctrl / Cmd + \` |
+| Abrir guia rápido de atalhos no editor | `Ctrl / Cmd + /` |
+
+### Folha unificada, Modos e Zoom
+| Ação | Atalho |
+|---|---|
+| Modo **Texto** | `Alt + 1` |
+| Modo **Caneta** (desenhar sobre a folha) | `Alt + 2` |
+| Modo **Mover** (imagens livres) | `Alt + 3` |
+| Aumentar / Diminuir zoom | `Ctrl / Cmd + +` / `Ctrl / Cmd + -` ou `Ctrl + Scroll` |
+| Ajustar folha à tela e centralizar | `Ctrl / Cmd + 0` |
+| Centralizar folha mantendo o zoom atual | `Alt + C` |
+| Papel e cor de fundo | `Ctrl / Cmd + Shift + P` |
+| Rolar horizontalmente na folha ampliada | `Shift + Scroll` |
+
+### Modo Caneta (Desenho)
+| Ação | Atalho |
+|---|---|
+| Caneta esferográfica / Tinteiro / Lápis / Marca-texto | `P` / `T` / `L` / `M` |
+| **Balde** (preencher forma fechada) | `G` |
+| Alternar **Borracha** (Traço / Precisão) | `E` |
+| **Selecionar** e mover traços | `S` |
+| **Régua** (segure `Shift` para *snap* de 45°) | `R` |
+| Diminuir / Aumentar espessura do pincel | `[` / `]` |
+| Duplicar traços selecionados | `Ctrl / Cmd + D` |
+| Desfazer / Refazer traço | `Ctrl / Cmd + Z` / `Ctrl / Cmd + Y` (`Ctrl + Shift + Z`) |
+| Apagar traços selecionados | `Delete` / `Backspace` |
+| Limpar seleção ou voltar ao modo Texto | `Esc` |
+
+### Modo Mover (Imagens livres)
+| Ação | Atalho |
+|---|---|
+| Mover imagem selecionada (`4 px` · com `Shift`: `16 px`) | `↑` `↓` `←` `→` |
+| Girar imagem selecionada (`-15°` / `+15°`) | `Q` / `E` ou `[` / `]` |
+| Remover imagem selecionada | `Delete` / `Backspace` |
+| Desmarcar imagem ou voltar ao modo Texto | `Esc` |
+
+### Editor de texto e Markdown
+| Ação | Atalho |
+|---|---|
+| Negrito / Itálico / Sublinhado / Código inline | `Ctrl / Cmd + B` / `I` / `U` / `E` |
+| Títulos H1 / H2 / H3 / Parágrafo normal | `Ctrl / Cmd + Alt + 1` / `2` / `3` / `0` |
+| Lista numerada / marcadores / checklist | `Ctrl / Cmd + Shift + 7` / `8` / `9` |
+| Marcar item da checklist | `Ctrl + Enter` |
+| Citação / Bloco de código / Divisor | `Ctrl / Cmd + Shift + Q` · `Ctrl + Alt + C` · `Ctrl + Shift + H` |
+| Colar imagem diretamente na folha | `Ctrl / Cmd + V` |
+| Atalhos Markdown | `# `, `- `, `1. `, `[] `, `> `, `` ``` `` |
+
+### Gestos (Android / Tablet / Touch)
+- **Pinça com 2 dedos**: aumentar ou diminuir zoom (`25%` a `400%`) em qualquer modo.
+- **Toque rápido com 2 dedos** *(modo Caneta)*: desfazer traço.
+- **Toque rápido com 3 dedos** *(modo Caneta)*: refazer traço.
+- **Segurar ponta parada (~450 ms)** *(modo Caneta)*: ativa **QuickShape** (corrige retas, círculos/elipses e retângulos).
 
 ### Portabilidade, Aparência e Sincronização
 - **Tema Claro, Escuro e Seguir o Sistema** com persistência local e layout adaptativo (celular, tablet e desktop em 3 painéis + modo foco).

@@ -71,11 +71,22 @@ class InkStroke {
   bool get marker => tool == 'marker';
   bool get fountain => tool == 'fountain';
   bool get pencil => tool == 'pencil';
+  bool get isFill => tool == 'fill';
 
   late final Rect bounds = geometry.getBounds();
 
   late final Path geometry = () {
     final path = Path();
+    if (isFill) {
+      if (points.length >= 3) {
+        path.moveTo(points.first.position.dx, points.first.position.dy);
+        for (var i = 1; i < points.length; ++i) {
+          path.lineTo(points[i].position.dx, points[i].position.dy);
+        }
+        path.close();
+      }
+      return path;
+    }
     for (var i = 0; i < points.length; ++i) {
       append(
         path,
@@ -88,6 +99,47 @@ class InkStroke {
     }
     return path;
   }();
+
+  /// Verifica se este traço forma um contorno fechado (ou quase fechado / com
+  /// cruzamento das pontas) e retorna os vértices do laço fechado para o balde
+  /// de preenchimento vetorial, ou `null` se for um traço aberto.
+  static List<InkPoint>? extractClosedLoop(InkStroke stroke) {
+    if (stroke.isFill || stroke.points.length < 4) return null;
+    final b = stroke.bounds;
+    if (b.width < 12 || b.height < 12) return null;
+
+    final pts = stroke.points;
+    final diag = math.sqrt(b.width * b.width + b.height * b.height);
+    final endGap = (pts.first.position - pts.last.position).distance;
+    final closeTolerance = math.max(36.0, diag * 0.22);
+    if (endGap <= closeTolerance) {
+      return pts;
+    }
+
+    // Fallback para formas feitas à mão cujas pontas se cruzam antes do final.
+    final n = pts.length;
+    final startLimit = math.max(1, (n * 0.35).floor());
+    final endStart = math.min(n - 1, (n * 0.65).ceil());
+    final loopTol = math.max(24.0, diag * 0.14);
+    var bestDist = double.infinity;
+    var bestI = -1;
+    var bestJ = -1;
+    for (var i = 0; i < startLimit; i++) {
+      for (var j = endStart; j < n; j++) {
+        if (j - i < 5) continue;
+        final d = (pts[i].position - pts[j].position).distance;
+        if (d < bestDist) {
+          bestDist = d;
+          bestI = i;
+          bestJ = j;
+        }
+      }
+    }
+    if (bestI >= 0 && bestDist <= loopTol) {
+      return pts.sublist(bestI, bestJ + 1);
+    }
+    return null;
+  }
 
   /// Une os segmentos em uma única silhueta para opacidade uniforme no marca-texto
   /// e variação orgânica por pincel, pressão, inclinação (`tilt`) e direção (`orientation`).
@@ -279,6 +331,10 @@ class InkStroke {
   /// Divide o traço removendo pontos dentro do raio da borracha de precisão.
   /// Retorna os sub-traços restantes (vazio se o traço inteiro foi apagado).
   List<InkStroke> erasePointsNear(Offset a, Offset b, double radius) {
+    if (isFill) {
+      if (geometry.contains(a) || geometry.contains(b)) return const [];
+      return [this];
+    }
     final hitRadius = radius + width * (marker ? 1.5 : 0.6);
     final area = Rect.fromPoints(a, b).inflate(hitRadius);
     if (!area.overlaps(bounds)) return [this];
@@ -316,6 +372,13 @@ class InkStroke {
 
   bool intersects(Rect box) {
     if (!bounds.overlaps(box)) return false;
+    if (isFill) {
+      if (geometry.contains(box.center) ||
+          geometry.contains(box.topLeft) ||
+          geometry.contains(box.bottomRight)) {
+        return true;
+      }
+    }
     return box.contains(points.first.position) ||
         touches(box.topLeft, box.topRight, 0.5) ||
         touches(box.topRight, box.bottomRight, 0.5) ||
@@ -326,6 +389,9 @@ class InkStroke {
   bool touches(Offset a, Offset b, double tolerance) {
     final area = Rect.fromPoints(a, b).inflate(tolerance);
     if (!area.overlaps(bounds)) return false;
+    if (isFill && (geometry.contains(a) || geometry.contains(b))) {
+      return true;
+    }
     final reach = tolerance + width * (marker ? 2.6 : 1.0);
     var prev = points.first.position;
     for (final p in points) {

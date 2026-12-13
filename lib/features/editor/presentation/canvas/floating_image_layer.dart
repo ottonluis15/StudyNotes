@@ -132,19 +132,26 @@ class _FloatingImageLayerState extends State<FloatingImageLayer> {
     );
   }
 
+  static const double _handlePad = 48.0;
+  static const double _topBarReserve = 42.0;
+
   Widget _buildItem(BuildContext context, FloatingImageItem item) {
     final selected = widget.selectedId == item.id;
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
 
     return Positioned(
-      left: item.x,
-      top: item.y,
-      width: item.width,
-      // Espaço extra vertical reservado para legenda opcional sem cortar.
+      left: item.x - _handlePad,
+      top: item.y - _handlePad - _topBarReserve,
+      width: item.width + _handlePad * 2,
+      // Margem interna `_handlePad` + `_topBarReserve` mantém as 4 alças de
+      // canto, a alça de rotação (mesmo a 180°) e a barra superior 100% dentro
+      // do hit-test sem deslocar a imagem ao selecionar.
       child: _FloatingImageNode(
         key: ValueKey('floating-img-${item.id}'),
         item: item,
+        handlePad: _handlePad,
+        topBarReserve: _topBarReserve,
         fileFuture: _fileFor(item.mediaId),
         selected: selected,
         accent: accent,
@@ -157,6 +164,9 @@ class _FloatingImageLayerState extends State<FloatingImageLayer> {
         },
         onCommit: _commitItem,
         onToggleLock: () => _commitItem(item.copyWith(locked: !item.locked)),
+        onRotate90: () => _commitItem(
+          item.copyWith(rotation: item.rotation + math.pi / 2),
+        ),
         onBringFront: () => _bringToFront(item),
         onSendBack: () => _sendToBack(item),
         onEditCaption: () => unawaited(_editCaption(item)),
@@ -170,6 +180,8 @@ class _FloatingImageNode extends StatefulWidget {
   const _FloatingImageNode({
     super.key,
     required this.item,
+    required this.handlePad,
+    required this.topBarReserve,
     required this.fileFuture,
     required this.selected,
     required this.accent,
@@ -179,6 +191,7 @@ class _FloatingImageNode extends StatefulWidget {
     required this.onPreviewChange,
     required this.onCommit,
     required this.onToggleLock,
+    required this.onRotate90,
     required this.onBringFront,
     required this.onSendBack,
     required this.onEditCaption,
@@ -186,6 +199,8 @@ class _FloatingImageNode extends StatefulWidget {
   });
 
   final FloatingImageItem item;
+  final double handlePad;
+  final double topBarReserve;
   final Future<File> fileFuture;
   final bool selected;
   final Color accent;
@@ -195,6 +210,7 @@ class _FloatingImageNode extends StatefulWidget {
   final ValueChanged<FloatingImageItem> onPreviewChange;
   final ValueChanged<FloatingImageItem> onCommit;
   final VoidCallback onToggleLock;
+  final VoidCallback onRotate90;
   final VoidCallback onBringFront;
   final VoidCallback onSendBack;
   final VoidCallback onEditCaption;
@@ -205,28 +221,34 @@ class _FloatingImageNode extends StatefulWidget {
 }
 
 class _FloatingImageNodeState extends State<_FloatingImageNode> {
+  final GlobalKey _imageBoxKey = GlobalKey();
   FloatingImageItem? _dragStart;
   Offset _pointerStartGlobal = Offset.zero;
+  Offset _rotateCenterGlobal = Offset.zero;
   double _startAngle = 0;
+  bool _rotating = false;
+
+  double _currentVisualScale() {
+    final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || box.size.width <= 0) return 1.0;
+    final scale = (box.localToGlobal(Offset(box.size.width, 0)) -
+            box.localToGlobal(Offset.zero))
+        .distance /
+        box.size.width;
+    return scale <= 0.05 ? 1.0 : scale;
+  }
 
   void _startMove(DragStartDetails details) {
     if (widget.item.locked) return;
     _dragStart = widget.item;
     _pointerStartGlobal = details.globalPosition;
+    _rotating = false;
   }
 
   void _updateMove(DragUpdateDetails details) {
     final origin = _dragStart;
     if (origin == null || origin.locked) return;
-    final box = context.findRenderObject() as RenderBox?;
-    // Converte delta global para coordenadas lógicas da folha (respeita zoom).
-    final scale = box != null && box.size.width > 0
-        ? (box.localToGlobal(Offset(box.size.width, 0)) -
-                box.localToGlobal(Offset.zero))
-            .distance /
-            box.size.width
-        : 1.0;
-    final safeScale = scale <= 0.05 ? 1.0 : scale;
+    final safeScale = _currentVisualScale();
     final delta = (details.globalPosition - _pointerStartGlobal) / safeScale;
     final nextX = (origin.x + delta.dx)
         .clamp(0.0, math.max(0.0, widget.pageWidth - 48))
@@ -238,6 +260,9 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
   void _endDrag() {
     if (_dragStart == null) return;
     _dragStart = null;
+    if (_rotating) {
+      setState(() => _rotating = false);
+    }
     widget.onCommit(widget.item);
   }
 
@@ -245,6 +270,7 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
     if (widget.item.locked) return;
     _dragStart = widget.item;
     _pointerStartGlobal = details.globalPosition;
+    _rotating = false;
   }
 
   void _updateResize(
@@ -254,14 +280,7 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
   }) {
     final origin = _dragStart;
     if (origin == null || origin.locked) return;
-    final box = context.findRenderObject() as RenderBox?;
-    final scale = box != null && box.size.width > 0
-        ? (box.localToGlobal(Offset(box.size.width, 0)) -
-                box.localToGlobal(Offset.zero))
-            .distance /
-            box.size.width
-        : 1.0;
-    final safeScale = scale <= 0.05 ? 1.0 : scale;
+    final safeScale = _currentVisualScale();
     final rawDelta = (details.globalPosition - _pointerStartGlobal) / safeScale;
     // Desrotaciona o delta para o eixo local da imagem.
     final cosA = math.cos(-origin.rotation);
@@ -294,31 +313,35 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
 
   void _startRotate(DragStartDetails details) {
     if (widget.item.locked) return;
-    final box = context.findRenderObject() as RenderBox?;
+    final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final center = box.localToGlobal(
-      Offset(widget.item.width / 2, widget.item.height / 2),
+      Offset(box.size.width / 2, box.size.height / 2),
     );
     _dragStart = widget.item;
+    _rotateCenterGlobal = center;
     _startAngle = math.atan2(
       details.globalPosition.dy - center.dy,
       details.globalPosition.dx - center.dx,
     );
+    setState(() => _rotating = true);
   }
 
   void _updateRotate(DragUpdateDetails details) {
     final origin = _dragStart;
     if (origin == null || origin.locked) return;
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final center = box.localToGlobal(
-      Offset(origin.width / 2, origin.height / 2),
-    );
     final current = math.atan2(
-      details.globalPosition.dy - center.dy,
-      details.globalPosition.dx - center.dx,
+      details.globalPosition.dy - _rotateCenterGlobal.dy,
+      details.globalPosition.dx - _rotateCenterGlobal.dx,
     );
-    var nextRot = origin.rotation + (current - _startAngle);
+    var delta = current - _startAngle;
+    while (delta > math.pi) {
+      delta -= 2 * math.pi;
+    }
+    while (delta < -math.pi) {
+      delta += 2 * math.pi;
+    }
+    var nextRot = origin.rotation + delta;
     // Snap magnético suave em múltiplos de 90° (dentro de 5°).
     const step = math.pi / 2;
     final nearest = (nextRot / step).round() * step;
@@ -328,239 +351,350 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
     widget.onPreviewChange(origin.copyWith(rotation: nextRot));
   }
 
+  int _normalizedDegrees(double radians) {
+    final deg = (radians * 180 / math.pi).round() % 360;
+    return deg < 0 ? deg + 360 : deg;
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
+    final pad = widget.handlePad;
     final theme = Theme.of(context);
+    final outerW = item.width + pad * 2;
+    final outerH = item.height + pad * 2;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (widget.selected)
-          Transform.translate(
-            offset: const Offset(0, -6),
-            child: Material(
-              elevation: 4,
-              borderRadius: BorderRadius.circular(20),
-              color: theme.colorScheme.surface,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Wrap(
-                  spacing: 0,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _MiniAction(
-                      tooltip: item.locked ? 'Destravar imagem' : 'Travar posição',
-                      icon: item.locked ? LucideIcons.lock : LucideIcons.lockOpen,
-                      active: item.locked,
-                      onPressed: widget.onToggleLock,
+        // Espaço fixo acima da área rotacionada: impede salto ao selecionar e
+        // evita colisão entre a barra superior e a alça de rotação a 180°.
+        SizedBox(
+          height: widget.topBarReserve,
+          child: widget.selected
+              ? Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Material(
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(20),
+                    color: theme.colorScheme.surface,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Wrap(
+                        spacing: 0,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _MiniAction(
+                            tooltip: item.locked
+                                ? 'Destravar imagem'
+                                : 'Travar posição',
+                            icon: item.locked
+                                ? LucideIcons.lock
+                                : LucideIcons.lockOpen,
+                            active: item.locked,
+                            onPressed: widget.onToggleLock,
+                          ),
+                          if (!item.locked)
+                            _MiniAction(
+                              tooltip: 'Girar 90°',
+                              icon: LucideIcons.rotateCw,
+                              onPressed: widget.onRotate90,
+                            ),
+                          _MiniAction(
+                            tooltip: 'Editar legenda',
+                            icon: LucideIcons.captions,
+                            onPressed: widget.onEditCaption,
+                          ),
+                          _MiniAction(
+                            tooltip: 'Trazer para frente',
+                            icon: LucideIcons.bringToFront,
+                            onPressed: widget.onBringFront,
+                          ),
+                          _MiniAction(
+                            tooltip: 'Enviar para trás',
+                            icon: LucideIcons.sendToBack,
+                            onPressed: widget.onSendBack,
+                          ),
+                          _MiniAction(
+                            tooltip: 'Remover imagem',
+                            icon: LucideIcons.trash2,
+                            color: theme.colorScheme.error,
+                            onPressed: widget.onDelete,
+                          ),
+                        ],
+                      ),
                     ),
-                    _MiniAction(
-                      tooltip: 'Editar legenda',
-                      icon: LucideIcons.captions,
-                      onPressed: widget.onEditCaption,
-                    ),
-                    _MiniAction(
-                      tooltip: 'Trazer para frente',
-                      icon: LucideIcons.bringToFront,
-                      onPressed: widget.onBringFront,
-                    ),
-                    _MiniAction(
-                      tooltip: 'Enviar para trás',
-                      icon: LucideIcons.sendToBack,
-                      onPressed: widget.onSendBack,
-                    ),
-                    _MiniAction(
-                      tooltip: 'Remover imagem',
-                      icon: LucideIcons.trash2,
-                      color: theme.colorScheme.error,
-                      onPressed: widget.onDelete,
-                    ),
-                  ],
+                  ),
+                )
+              : const IgnorePointer(child: SizedBox.shrink()),
+        ),
+        SizedBox(
+          width: outerW,
+          height: outerH,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // Imagem + 4 alças de redimensionamento + alça de rotação dentro
+              // da área rotacionada (todas 100% dentro do box de hit-test).
+              Positioned.fill(
+                child: Transform.rotate(
+                  angle: item.rotation,
+                  alignment: Alignment.center,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        left: pad,
+                        top: pad,
+                        width: item.width,
+                        height: item.height,
+                        child: GestureDetector(
+                          key: _imageBoxKey,
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onTap,
+                          onPanStart: _startMove,
+                          onPanUpdate: _updateMove,
+                          onPanEnd: (_) => _endDrag(),
+                          onPanCancel: _endDrag,
+                          child: MouseRegion(
+                            cursor: item.locked
+                                ? SystemMouseCursors.basic
+                                : SystemMouseCursors.move,
+                            child: Opacity(
+                              opacity: item.opacity,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: widget.selected
+                                      ? Border.all(
+                                          color: widget.accent,
+                                          width: 2,
+                                        )
+                                      : null,
+                                  boxShadow: widget.selected
+                                      ? [
+                                          BoxShadow(
+                                            color: widget.accent
+                                                .withValues(alpha: 0.22),
+                                            blurRadius: 10,
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(5),
+                                  child: FutureBuilder<File>(
+                                    future: widget.fileFuture,
+                                    builder: (_, snap) {
+                                      if (snap.hasError) {
+                                        return ColoredBox(
+                                          color: theme.colorScheme
+                                              .surfaceContainerHighest,
+                                          child: const Center(
+                                            child: Icon(
+                                              Icons.broken_image_outlined,
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      if (!snap.hasData) {
+                                        return const Center(
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        );
+                                      }
+                                      return Image.file(
+                                        snap.data!,
+                                        fit: BoxFit.fill,
+                                        cacheWidth: 1280,
+                                        semanticLabel: item.name,
+                                        errorBuilder: (_, __, ___) =>
+                                            const Center(
+                                          child: Icon(
+                                            Icons.broken_image_outlined,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (widget.selected && !item.locked) ...[
+                        // Haste visual ligando a base da imagem à alça de rotação.
+                        Positioned(
+                          bottom: pad - 24,
+                          left: pad + (item.width / 2) - 1,
+                          width: 2,
+                          height: 24,
+                          child: IgnorePointer(
+                            child: ColoredBox(
+                              color: widget.accent.withValues(alpha: 0.7),
+                            ),
+                          ),
+                        ),
+                        // 4 alças de redimensionamento com alvo tátil 44×44.
+                        _CornerHandle(
+                          left: pad - 22,
+                          top: pad - 22,
+                          cursor: SystemMouseCursors.resizeUpLeftDownRight,
+                          accent: widget.accent,
+                          onPanStart: _startResize,
+                          onPanUpdate: (d) =>
+                              _updateResize(d, left: true, top: true),
+                          onPanEnd: (_) => _endDrag(),
+                          onPanCancel: _endDrag,
+                        ),
+                        _CornerHandle(
+                          right: pad - 22,
+                          top: pad - 22,
+                          cursor: SystemMouseCursors.resizeUpRightDownLeft,
+                          accent: widget.accent,
+                          onPanStart: _startResize,
+                          onPanUpdate: (d) =>
+                              _updateResize(d, left: false, top: true),
+                          onPanEnd: (_) => _endDrag(),
+                          onPanCancel: _endDrag,
+                        ),
+                        _CornerHandle(
+                          left: pad - 22,
+                          bottom: pad - 22,
+                          cursor: SystemMouseCursors.resizeUpRightDownLeft,
+                          accent: widget.accent,
+                          onPanStart: _startResize,
+                          onPanUpdate: (d) =>
+                              _updateResize(d, left: true, top: false),
+                          onPanEnd: (_) => _endDrag(),
+                          onPanCancel: _endDrag,
+                        ),
+                        _CornerHandle(
+                          right: pad - 22,
+                          bottom: pad - 22,
+                          cursor: SystemMouseCursors.resizeUpLeftDownRight,
+                          accent: widget.accent,
+                          onPanStart: _startResize,
+                          onPanUpdate: (d) =>
+                              _updateResize(d, left: false, top: false),
+                          onPanEnd: (_) => _endDrag(),
+                          onPanCancel: _endDrag,
+                        ),
+                        // Alça de rotação inferior central (100% dentro do box!).
+                        Positioned(
+                          bottom: pad - 46,
+                          left: pad + (item.width / 2) - 22,
+                          child: Tooltip(
+                            message: 'Arraste para girar (snap a cada 90°)',
+                            child: MouseRegion(
+                              cursor: _rotating
+                                  ? SystemMouseCursors.grabbing
+                                  : SystemMouseCursors.grab,
+                              child: GestureDetector(
+                                key: ValueKey('floating-img-rotate-${item.id}'),
+                                behavior: HitTestBehavior.opaque,
+                                onPanStart: _startRotate,
+                                onPanUpdate: _updateRotate,
+                                onPanEnd: (_) => _endDrag(),
+                                onPanCancel: _endDrag,
+                                child: SizedBox(
+                                  width: 44,
+                                  height: 44,
+                                  child: Center(
+                                    child: Container(
+                                      width: 26,
+                                      height: 26,
+                                      decoration: BoxDecoration(
+                                        color: _rotating
+                                            ? widget.accent
+                                            : Colors.white,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: widget.accent,
+                                          width: 2,
+                                        ),
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            color: Color(0x33000000),
+                                            blurRadius: 4,
+                                          ),
+                                        ],
+                                      ),
+                                      child: Icon(
+                                        Icons.rotate_right,
+                                        size: 15,
+                                        color: _rotating
+                                            ? Colors.white
+                                            : widget.accent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ),
-        Transform.rotate(
-          angle: item.rotation,
-          child: SizedBox(
-            width: item.width,
-            height: item.height,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onTap,
-                    onPanStart: _startMove,
-                    onPanUpdate: _updateMove,
-                    onPanEnd: (_) => _endDrag(),
-                    child: MouseRegion(
-                      cursor: item.locked
-                          ? SystemMouseCursors.basic
-                          : SystemMouseCursors.move,
-                      child: Opacity(
-                        opacity: item.opacity,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(6),
-                            border: widget.selected
-                                ? Border.all(color: widget.accent, width: 2)
-                                : null,
-                            boxShadow: widget.selected
-                                ? [
-                                    BoxShadow(
-                                      color:
-                                          widget.accent.withValues(alpha: 0.22),
-                                      blurRadius: 10,
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(5),
-                            child: FutureBuilder<File>(
-                              future: widget.fileFuture,
-                              builder: (_, snap) {
-                                if (snap.hasError) {
-                                  return ColoredBox(
-                                    color: theme
-                                        .colorScheme.surfaceContainerHighest,
-                                    child: const Center(
-                                      child: Icon(Icons.broken_image_outlined),
-                                    ),
-                                  );
-                                }
-                                if (!snap.hasData) {
-                                  return const Center(
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  );
-                                }
-                                return Image.file(
-                                  snap.data!,
-                                  fit: BoxFit.fill,
-                                  cacheWidth: 1280,
-                                  semanticLabel: item.name,
-                                  errorBuilder: (_, __, ___) => const Center(
-                                    child: Icon(Icons.broken_image_outlined),
-                                  ),
-                                );
-                              },
-                            ),
+              // Indicador flutuante de ângulo durante a rotação.
+              if (_rotating)
+                Positioned(
+                  top: pad + 8,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black87,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '${_normalizedDegrees(item.rotation)}°',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-                // 4 alças de redimensionamento com alvo tátil generoso (44×44) para Android.
-                if (widget.selected && !item.locked) ...[
-                  _CornerHandle(
-                    left: -22,
-                    top: -22,
-                    cursor: SystemMouseCursors.resizeUpLeftDownRight,
-                    accent: widget.accent,
-                    onPanStart: _startResize,
-                    onPanUpdate: (d) =>
-                        _updateResize(d, left: true, top: true),
-                    onPanEnd: (_) => _endDrag(),
-                  ),
-                  _CornerHandle(
-                    right: -22,
-                    top: -22,
-                    cursor: SystemMouseCursors.resizeUpRightDownLeft,
-                    accent: widget.accent,
-                    onPanStart: _startResize,
-                    onPanUpdate: (d) =>
-                        _updateResize(d, left: false, top: true),
-                    onPanEnd: (_) => _endDrag(),
-                  ),
-                  _CornerHandle(
-                    left: -22,
-                    bottom: -22,
-                    cursor: SystemMouseCursors.resizeUpRightDownLeft,
-                    accent: widget.accent,
-                    onPanStart: _startResize,
-                    onPanUpdate: (d) =>
-                        _updateResize(d, left: true, top: false),
-                    onPanEnd: (_) => _endDrag(),
-                  ),
-                  _CornerHandle(
-                    right: -22,
-                    bottom: -22,
-                    cursor: SystemMouseCursors.resizeUpLeftDownRight,
-                    accent: widget.accent,
-                    onPanStart: _startResize,
-                    onPanUpdate: (d) =>
-                        _updateResize(d, left: false, top: false),
-                    onPanEnd: (_) => _endDrag(),
-                  ),
-                  // Alça de rotação inferior central (alvo tátil 44×44).
-                  Positioned(
-                    bottom: -38,
-                    left: (item.width / 2) - 22,
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.grab,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onPanStart: _startRotate,
-                        onPanUpdate: _updateRotate,
-                        onPanEnd: (_) => _endDrag(),
-                        child: SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Center(
-                            child: Container(
-                              width: 24,
-                              height: 24,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: widget.accent,
-                                  width: 2,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x33000000),
-                                    blurRadius: 4,
-                                  ),
-                                ],
-                              ),
-                              child: Icon(
-                                Icons.rotate_right,
-                                size: 14,
-                                color: widget.accent,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            ],
           ),
         ),
         if (item.caption.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surface.withValues(alpha: 0.8),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                item.caption,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontStyle: FontStyle.italic,
-                  fontSize: 11.5,
+          Transform.translate(
+            offset: Offset(0, -(pad - 6)),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: pad),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  item.caption,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontStyle: FontStyle.italic,
+                    fontSize: 11.5,
+                  ),
                 ),
               ),
             ),
@@ -581,6 +715,7 @@ class _CornerHandle extends StatelessWidget {
     required this.onPanStart,
     required this.onPanUpdate,
     required this.onPanEnd,
+    this.onPanCancel,
   });
 
   final double? left;
@@ -592,6 +727,7 @@ class _CornerHandle extends StatelessWidget {
   final GestureDragStartCallback onPanStart;
   final GestureDragUpdateCallback onPanUpdate;
   final GestureDragEndCallback onPanEnd;
+  final GestureDragCancelCallback? onPanCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -607,6 +743,7 @@ class _CornerHandle extends StatelessWidget {
           onPanStart: onPanStart,
           onPanUpdate: onPanUpdate,
           onPanEnd: onPanEnd,
+          onPanCancel: onPanCancel,
           child: SizedBox(
             width: 44,
             height: 44,

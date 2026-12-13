@@ -120,11 +120,27 @@ class SettingsPage extends ConsumerWidget {
                     Divider(),
                     _ShortcutRow('Alternar modo foco', 'Ctrl / Cmd + \\'),
                     Divider(),
+                    _ShortcutRow(
+                        'Modos Texto / Caneta / Mover', 'Alt + 1 / 2 / 3'),
+                    Divider(),
+                    _ShortcutRow('Zoom (+ / -) e Ajustar folha',
+                        'Ctrl / Cmd + + / - / 0'),
+                    Divider(),
+                    _ShortcutRow('Centralizar folha', 'Alt + C'),
+                    Divider(),
+                    _ShortcutRow(
+                        'Papel e cor de fundo', 'Ctrl / Cmd + Shift + P'),
+                    Divider(),
+                    _ShortcutRow(
+                        'Ferramentas no modo Caneta', 'P T L M · G · E · S · R'),
+                    Divider(),
+                    _ShortcutRow('Espessura / Girar imagem', '[ / ] · Q / E'),
+                    Divider(),
                     _ShortcutRow('Negrito / Itálico / Sublinhado',
                         'Ctrl / Cmd + B / I / U'),
                     Divider(),
                     _ShortcutRow(
-                        'Atalhos Markdown no editor', '# , - , 1. , [] , > '),
+                        'Guia completo de atalhos', 'Ctrl / Cmd + /'),
                   ],
                 ),
               ),
@@ -154,7 +170,7 @@ class SettingsPage extends ConsumerWidget {
                       leading: Icon(LucideIcons.penTool, size: 19),
                       title: Text('Caneta & Mesa Digitalizadora'),
                       subtitle: Text(
-                          'Use Inserir desenho na barra do editor. O toque com o dedo pode ser ativado na folha de desenho.'),
+                          'Desenhe direto sobre a folha com stylus/mesa ou use o modo Caneta (Alt+2), incluindo balde, régua e formas inteligentes.'),
                     ),
                   ],
                 ),

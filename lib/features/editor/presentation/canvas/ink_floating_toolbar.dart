@@ -30,10 +30,23 @@ class InkFloatingToolbar extends StatelessWidget {
         PageInkTool.fountain => LucideIcons.feather,
         PageInkTool.pencil => LucideIcons.pencil,
         PageInkTool.marker => LucideIcons.highlighter,
+        PageInkTool.fill => Icons.format_color_fill_rounded,
         PageInkTool.eraserStroke => LucideIcons.eraser,
         PageInkTool.eraserPrecision => Icons.auto_fix_high_outlined,
         PageInkTool.select => LucideIcons.lassoSelect,
         PageInkTool.ruler => LucideIcons.ruler,
+      };
+
+  static String tooltipForTool(PageInkTool tool) => switch (tool) {
+        PageInkTool.pen => '${tool.label} (P)',
+        PageInkTool.fountain => '${tool.label} (T)',
+        PageInkTool.pencil => '${tool.label} (L)',
+        PageInkTool.marker => '${tool.label} (M)',
+        PageInkTool.fill => '${tool.label} (G)',
+        PageInkTool.eraserStroke => '${tool.label} (E)',
+        PageInkTool.eraserPrecision => '${tool.label} (E)',
+        PageInkTool.select => '${tool.label} (S)',
+        PageInkTool.ruler => '${tool.label} (R)',
       };
 
   @override
@@ -66,13 +79,14 @@ class InkFloatingToolbar extends StatelessWidget {
             PageInkTool.fountain,
             PageInkTool.pencil,
             PageInkTool.marker,
+            PageInkTool.fill,
             PageInkTool.eraserStroke,
             PageInkTool.eraserPrecision,
             PageInkTool.select,
             PageInkTool.ruler,
           ])
             _ToolBtn(
-              tooltip: tool.label,
+              tooltip: tooltipForTool(tool),
               icon: iconForTool(tool),
               selected: controller.tool == tool,
               onPressed: () => controller.setTool(tool),
@@ -245,6 +259,12 @@ class InkFloatingToolbar extends StatelessWidget {
                 icon: LucideIcons.highlighter,
                 selected: controller.tool == PageInkTool.marker,
                 onPressed: () => controller.setTool(PageInkTool.marker),
+              ),
+              _ToolBtn(
+                tooltip: 'Balde (preencher forma)',
+                icon: Icons.format_color_fill_rounded,
+                selected: controller.tool == PageInkTool.fill,
+                onPressed: () => controller.setTool(PageInkTool.fill),
               ),
               _ToolBtn(
                 tooltip: 'Borracha',

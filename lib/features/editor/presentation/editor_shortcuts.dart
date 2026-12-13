@@ -313,16 +313,22 @@ List<CommandShortcutEvent> studyEditorCommandShortcuts(
 /// Exibe referência rápida de atalhos de teclado e Markdown do editor.
 Future<void> showEditorShortcutsDialog(BuildContext context) {
   const rows = [
+    ('Modos Texto / Caneta / Mover', 'Alt + 1 / 2 / 3'),
+    ('Aumentar / Diminuir zoom', 'Ctrl/Cmd + + / - · Ctrl + Scroll'),
+    ('Ajustar folha / Centralizar', 'Ctrl/Cmd + 0 · Alt + C'),
+    ('Papel e cor de fundo', 'Ctrl/Cmd + Shift + P'),
+    ('Pincéis (Caneta / Tinteiro / Lápis / Marca)', 'P / T / L / M'),
+    ('Balde / Borracha / Selecionar / Régua', 'G / E / S / R'),
+    ('Espessura do pincel (- / +)', '[ / ]'),
+    ('Mover / Girar imagem selecionada', 'Setas · Q / E (ou [ / ])'),
     ('Negrito / Itálico / Sublinhado', 'Ctrl/Cmd + B / I / U'),
     ('Código inline', 'Ctrl/Cmd + E'),
     ('Desfazer / Refazer', 'Ctrl/Cmd + Z / Y'),
-    ('Títulos H1 / H2 / H3', 'Ctrl/Cmd + Alt + 1 / 2 / 3'),
-    ('Parágrafo normal', 'Ctrl/Cmd + Alt + 0'),
-    ('Lista numerada / marcadores', 'Ctrl/Cmd + Shift + 7 / 8'),
-    ('Checklist / marcar item', 'Ctrl/Cmd + Shift + 9 · Ctrl + Enter'),
+    ('Títulos H1 / H2 / H3 · Parágrafo', 'Ctrl/Cmd + Alt + 1 / 2 / 3 / 0'),
+    ('Lista numerada / marcadores / checklist', 'Ctrl/Cmd + Shift + 7 / 8 / 9'),
     ('Citação / Bloco de código', 'Ctrl/Cmd + Shift + Q · Ctrl + Alt + C'),
     ('Markdown rápido', '# · - · 1. · [] · > · ```'),
-    ('Busca rápida global', 'Ctrl/Cmd + K'),
+    ('Busca rápida global / Atalhos', 'Ctrl/Cmd + K · Ctrl/Cmd + /'),
   ];
 
   return showDialog<void>(
