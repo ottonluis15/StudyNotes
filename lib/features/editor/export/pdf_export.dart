@@ -82,9 +82,13 @@ List<pw.Widget> _buildNoteWidgets(
   for (final b in note.blocks) {
     final asset = b.asset;
     if (asset != null) {
-      final factor =
-          (b.attributes['width'] as num? ?? 1).clamp(0.1, 1).toDouble();
-      final image = images[asset]!;
+      final image = images[asset];
+      if (image == null) continue;
+      final factor = b.type == 'canvas_image'
+          ? (((b.attributes['w'] as num?)?.toDouble() ?? 340.0) / 860.0)
+              .clamp(0.2, 1.0)
+              .toDouble()
+          : (b.attributes['width'] as num? ?? 1).clamp(0.1, 1).toDouble();
       final width = (page.width - 88) * factor;
       final height = math.min(460.0, width * image.height! / image.width!);
       final align = switch (b.attributes['align']) {

@@ -7,6 +7,7 @@ import '../../../core/utils/fractional_index.dart';
 import '../../../data/local/daos/note_dao.dart';
 import '../../../data/local/database.dart';
 import '../domain/ink_stroke.dart';
+import '../domain/note_page_config.dart';
 import '../presentation/blocks/code_block_component.dart';
 import 'video_link.dart';
 
@@ -21,19 +22,68 @@ class MappedDocumentBlocks {
   final String previewText;
 }
 
-/// Converte bidirecionalmente a árvore de [Node] do AppFlowy Editor para a tabela
-/// normalizada `note_blocks` (com Fractional Indexing e extração de `plain_text`).
+/// Converte bidirecionalmente a árvore de [Node] do AppFlowy Editor e as camadas
+/// da folha unificada (`page_config`, `canvas_image`, `page_ink`) para `note_blocks`.
 abstract final class DocumentMapper {
   static const Uuid _uuid = Uuid();
 
-  /// Reconstrói um [Document] editável a partir das linhas ordenadas do SQLite.
+  static bool isCanvasMetaType(String type) =>
+      type == pageConfigBlockType ||
+      type == canvasImageBlockType ||
+      type == pageInkBlockType;
+
+  /// Extrai a configuração de papel, as imagens livres e a camada de tinta
+  /// unificada a partir das linhas carregadas de `note_blocks`.
+  static NoteCanvasDocumentState extractCanvasState(List<NoteBlockRow> rows) {
+    String? configId;
+    var pageConfig = const NotePageConfig();
+    String? inkId;
+    final strokes = <InkStroke>[];
+    final images = <FloatingImageItem>[];
+
+    for (final row in rows) {
+      if (row.type == pageConfigBlockType) {
+        configId = row.id;
+        pageConfig = NotePageConfig.fromJson(_safeDecodeMap(row.contentJson));
+      } else if (row.type == canvasImageBlockType) {
+        final item = FloatingImageItem.fromBlock(
+          row.id,
+          _safeDecodeMap(row.contentJson),
+        );
+        if (item != null) images.add(item);
+      } else if (row.type == pageInkBlockType) {
+        inkId = row.id;
+        final decoded = _safeDecodeMap(row.contentJson);
+        for (final raw in decoded['ink'] as List? ?? const []) {
+          if (raw is Map) {
+            try {
+              strokes.add(InkStroke.read(raw));
+            } catch (_) {}
+          }
+        }
+      }
+    }
+
+    images.sort((a, b) => a.zIndex.compareTo(b.zIndex));
+
+    return NoteCanvasDocumentState(
+      configBlockId: configId ?? _uuid.v7(),
+      inkBlockId: inkId ?? _uuid.v7(),
+      pageConfig: pageConfig,
+      floatingImages: List.unmodifiable(images),
+      pageStrokes: List.unmodifiable(strokes),
+    );
+  }
+
+  /// Reconstrói um [Document] editável (blocos de fluxo) a partir das linhas do SQLite.
   static Document fromBlockRows(List<NoteBlockRow> rows) {
-    if (rows.isEmpty) {
+    final flowRows = rows.where((r) => !isCanvasMetaType(r.type)).toList();
+    if (flowRows.isEmpty) {
       return Document.blank(withInitialText: true);
     }
 
     final childrenByParent = <String?, List<NoteBlockRow>>{};
-    for (final row in rows) {
+    for (final row in flowRows) {
       childrenByParent.putIfAbsent(row.parentBlockId, () => []).add(row);
     }
 
@@ -65,9 +115,12 @@ abstract final class DocumentMapper {
     );
   }
 
-  /// Achata a árvore do [Document] em [NoteBlockWriteModel] preservando IDs,
-  /// hierarquia (`parentBlockId`), ordem lexicográfica e texto plano para FTS5.
-  static MappedDocumentBlocks toBlockWriteModels(Document document) {
+  /// Achata a árvore do [Document] (e opcionalmente as camadas da folha unificada)
+  /// em [NoteBlockWriteModel] preservando IDs, ordem, referências de mídia e FTS5.
+  static MappedDocumentBlocks toBlockWriteModels(
+    Document document, {
+    NoteCanvasDocumentState? canvas,
+  }) {
     final blocks = <NoteBlockWriteModel>[];
     final previewParts = <String>[];
 
@@ -110,6 +163,54 @@ abstract final class DocumentMapper {
     }
 
     walk(document.root.children, null);
+
+    if (canvas != null) {
+      // 1. Configuração da folha (cor de fundo, pauta, espaçamento, altura)
+      blocks.add(
+        NoteBlockWriteModel(
+          id: canvas.configBlockId,
+          type: pageConfigBlockType,
+          orderKey: '~00_page_config',
+          contentJson: jsonEncode(canvas.pageConfig.toJson()),
+          plainText: '',
+        ),
+      );
+
+      // 2. Imagens livres sobre a folha (mantém mediaId para deduplicação, backup e sync)
+      for (var i = 0; i < canvas.floatingImages.length; i++) {
+        final img = canvas.floatingImages[i];
+        final searchable =
+            img.caption.isEmpty ? img.name : '${img.name} ${img.caption}';
+        blocks.add(
+          NoteBlockWriteModel(
+            id: img.id,
+            mediaId: img.mediaId,
+            type: canvasImageBlockType,
+            orderKey: '~01_img_${i.toString().padLeft(4, '0')}',
+            contentJson: jsonEncode(img.toJson()),
+            plainText: searchable,
+          ),
+        );
+      }
+
+      // 3. Camada de tinta unificada (traços gravados em `drawing_strokes`)
+      if (canvas.pageStrokes.isNotEmpty) {
+        blocks.add(
+          NoteBlockWriteModel(
+            id: canvas.inkBlockId,
+            type: pageInkBlockType,
+            orderKey: '~02_page_ink',
+            contentJson: jsonEncode({
+              'canvasWidth': kUnifiedPageWidth,
+              'canvasHeight': canvas.pageConfig.pageHeight,
+              'strokeCount': canvas.pageStrokes.length,
+            }),
+            plainText: '',
+            strokes: [for (final s in canvas.pageStrokes) s.attributes],
+          ),
+        );
+      }
+    }
 
     final combinedPreview = previewParts.join(' · ');
     final trimmedPreview = combinedPreview.length > 180

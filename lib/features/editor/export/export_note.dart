@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart';
@@ -7,6 +8,9 @@ import '../../../data/local/database.dart';
 import '../application/note_images.dart';
 import '../application/video_link.dart';
 import '../domain/ink_stroke.dart';
+import '../domain/note_page_config.dart';
+import '../presentation/canvas/page_ink_layer.dart';
+import '../presentation/canvas/paper_background_painter.dart';
 import '../presentation/drawing/drawing_pad.dart';
 
 enum ExportFormat { pdf, markdown }
@@ -66,7 +70,9 @@ class ExportBlock {
 
   String? get asset => switch (type) {
         'drawing' => 'media/desenho-${Uri.encodeComponent(row.id)}.png',
-        'image' => row.mediaId == null ? null : 'media/${row.mediaId}.png',
+        pageInkBlockType => 'media/folha-${Uri.encodeComponent(row.id)}.png',
+        'image' || canvasImageBlockType =>
+          row.mediaId == null ? null : 'media/${row.mediaId}.png',
         _ => null,
       };
 }
@@ -77,12 +83,14 @@ class ExportNote {
     this.blocks,
     this.assets, {
     this.tags = const [],
+    this.pageConfig = const NotePageConfig(),
   });
 
   final String title;
   final List<ExportBlock> blocks;
   final Map<String, Uint8List> assets;
   final List<String> tags;
+  final NotePageConfig pageConfig;
 
   String get fileStem => sanitizeFileStem(title, fallback: 'Nota');
 
@@ -110,8 +118,22 @@ class ExportNote {
       );
     });
 
-    final groups = <String?, List<NoteBlockRow>>{};
+    var pageConfig = const NotePageConfig();
+    final filteredRows = <NoteBlockRow>[];
     for (final row in rows) {
+      if (row.type == pageConfigBlockType) {
+        try {
+          pageConfig = NotePageConfig.fromJson(
+            jsonDecode(row.contentJson) as Map<String, dynamic>,
+          );
+        } catch (_) {}
+      } else {
+        filteredRows.add(row);
+      }
+    }
+
+    final groups = <String?, List<NoteBlockRow>>{};
+    for (final row in filteredRows) {
       (groups[row.parentBlockId] ??= []).add(row);
     }
     final blocks = <ExportBlock>[];
@@ -148,6 +170,47 @@ class ExportNote {
         } finally {
           picture.dispose();
         }
+      } else if (b.type == pageInkBlockType) {
+        final strokes = (b.attributes['ink'] as List? ?? const [])
+            .cast<Map>()
+            .map(InkStroke.read)
+            .toList();
+        if (strokes.isEmpty) continue;
+        // Recorta verticalmente ao redor do conteúdo desenhado (ou folha inteira).
+        var maxY = 480.0;
+        for (final s in strokes) {
+          maxY = math.max(maxY, s.bounds.bottom + 48);
+        }
+        final exportSize = ui.Size(
+          kUnifiedPageWidth,
+          maxY.clamp(480.0, 2600.0),
+        );
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        PaperBackgroundPainter.paintPaper(
+          canvas,
+          exportSize,
+          config: pageConfig,
+          themeSurface: const ui.Color(0xFFFFFFFF),
+        );
+        final isDark =
+            pageConfig.isDarkBackground(const ui.Color(0xFFFFFFFF));
+        for (final s in strokes) {
+          UnifiedInkStrokesPainter.paintStroke(
+            canvas,
+            s,
+            isDarkBackground: isDark,
+          );
+        }
+        final picture = recorder.endRecording();
+        try {
+          image = await picture.toImage(
+            exportSize.width.toInt(),
+            exportSize.height.toInt(),
+          );
+        } finally {
+          picture.dispose();
+        }
       } else {
         final file = await images.file(b.row.mediaId!);
         final codec = await ui.instantiateImageCodec(
@@ -170,7 +233,13 @@ class ExportNote {
         image.dispose();
       }
     }
-    return ExportNote(title, blocks, assets, tags: tags);
+    return ExportNote(
+      title,
+      blocks,
+      assets,
+      tags: tags,
+      pageConfig: pageConfig,
+    );
   }
 }
 

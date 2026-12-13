@@ -419,6 +419,9 @@ class SyncEngine {
     );
   }
 
+  static bool _isInkBlock(Object? type) =>
+      type == 'drawing' || type == 'page_ink';
+
   Future<void> _applyRemoteBundle({
     required SyncChangeBundle remoteBundle,
     required SyncConfig config,
@@ -670,7 +673,7 @@ class SyncEngine {
             forcedPushNoteIds.add(noteId);
           case BlockMergeDecision.applyRemote:
             await _upsertBlockFromRemote(remote);
-            if (remote['type'] == 'drawing') {
+            if (_isInkBlock(remote['type'])) {
               await _replaceBlockStrokesFromRemote(
                 blockId,
                 strokesByBlock[blockId] ?? const [],
@@ -687,7 +690,7 @@ class SyncEngine {
                 'updated_at': now,
                 'version': ((remote['version'] as num?)?.toInt() ?? 1) + 1,
               });
-              if (remote['type'] == 'drawing') {
+              if (_isInkBlock(remote['type'])) {
                 await _replaceBlockStrokesFromRemote(
                   blockId,
                   strokesByBlock[blockId] ?? const [],
@@ -718,7 +721,7 @@ class SyncEngine {
 
             if (result.winnerFromRemote) {
               // Antes de sobrescrever o bloco local, preserva os traços locais na cópia se for desenho.
-              if (local!.type == 'drawing') {
+              if (_isInkBlock(local!.type)) {
                 await _upsertBlockFromRemote(preserved);
                 await _cloneLocalStrokesToBlock(blockId, preservedId, now);
               } else {
@@ -729,7 +732,7 @@ class SyncEngine {
                 'version': nextVersion,
                 'updated_at': now,
               });
-              if (remote['type'] == 'drawing') {
+              if (_isInkBlock(remote['type'])) {
                 await _replaceBlockStrokesFromRemote(
                   blockId,
                   strokesByBlock[blockId] ?? const [],
@@ -746,7 +749,7 @@ class SyncEngine {
                 ),
               );
               await _upsertBlockFromRemote(preserved);
-              if (preserved['type'] == 'drawing') {
+              if (_isInkBlock(preserved['type'])) {
                 await _insertRemappedRemoteStrokes(
                   preservedId,
                   strokesByBlock[blockId],
@@ -989,7 +992,7 @@ class SyncEngine {
               updatedAt: now,
             ),
           );
-      if (b.type == 'drawing') {
+      if (_isInkBlock(b.type)) {
         await _cloneLocalStrokesToBlock(b.id, idMap[b.id]!, now);
       }
       if (b.mediaId != null) {
@@ -1045,7 +1048,7 @@ class SyncEngine {
     await (db.update(db.notesTable)..where((t) => t.id.equals(noteId))).write(
       NotesTableCompanion(
         previewText: Value(clipped),
-        hasDrawings: Value(blocks.any((b) => b.type == 'drawing')),
+        hasDrawings: Value(blocks.any((b) => _isInkBlock(b.type))),
         hasMedia: Value(
           blocks.any((b) => b.mediaId != null || b.type == 'video'),
         ),
@@ -1178,7 +1181,7 @@ class SyncEngine {
         .toList();
 
     final drawingBlockIds = blockRows
-        .where((b) => b.type == 'drawing')
+        .where((b) => _isInkBlock(b.type))
         .map((b) => b.id)
         .toSet();
     final strokeRows = isBootstrap

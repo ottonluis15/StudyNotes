@@ -156,10 +156,13 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
         .get();
   }
 
+  static bool _isInkBlockType(String type) =>
+      type == 'drawing' || type == 'page_ink';
+
   Future<List<NoteBlockRow>> getBlocksForNote(String noteId) =>
       transaction(() async {
         final blocks = await _storedBlocks(noteId);
-        if (!blocks.any((b) => b.type == 'drawing')) return blocks;
+        if (!blocks.any((b) => _isInkBlockType(b.type))) return blocks;
         final table = db.drawingStrokesTable;
         final query = select(table).join([
           innerJoin(
@@ -182,12 +185,13 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
             'tool': s.toolType,
             'color': s.colorArgb,
             'width': s.baseWidth,
+            'opacity': s.opacity,
             'points': base64Encode(s.pointsBlob),
           });
         }
         return [
           for (final b in blocks)
-            if (b.type == 'drawing')
+            if (_isInkBlockType(b.type))
               b.copyWith(
                 contentJson: jsonEncode({
                   ...jsonDecode(b.contentJson) as Map,
@@ -375,10 +379,7 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
             ),
           );
         }
-        if (b.type == 'drawing' &&
-            (prev == null ||
-                prev.contentJson != b.contentJson ||
-                prev.type != b.type)) {
+        if (_isInkBlockType(b.type)) {
           await _saveInk(b, now);
         }
       }
@@ -387,7 +388,13 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
         NotesTableCompanion(
           previewText: Value(previewText),
           updatedAt: Value(now),
-          hasDrawings: Value(blocks.any((b) => b.type == 'drawing')),
+          hasDrawings: Value(
+            blocks.any(
+              (b) =>
+                  b.type == 'drawing' ||
+                  (b.type == 'page_ink' && b.strokes.isNotEmpty),
+            ),
+          ),
           hasMedia: Value(
             blocks.any((b) => b.mediaId != null || b.type == 'video'),
           ),
@@ -505,7 +512,7 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
             updatedAt: now,
           ),
         );
-        if (b.type == 'drawing') {
+        if (_isInkBlockType(b.type)) {
           await customStatement(
             '''
             INSERT INTO drawing_strokes

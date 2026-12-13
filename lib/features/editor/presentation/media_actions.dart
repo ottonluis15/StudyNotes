@@ -16,11 +16,25 @@ import '../application/video_link.dart';
 /// Ações de inserção de mídia no editor: galeria, câmera (mobile), seletor de
 /// arquivos, arrastar/soltar, colar da área de transferência (desktop) e vídeo.
 class EditorMediaActions {
-  EditorMediaActions(this.context, this.editor, this.images);
+  EditorMediaActions(
+    this.context,
+    this.editor,
+    this.images, {
+    this.onInsertFloatingImage,
+  });
 
   final BuildContext context;
   final EditorState editor;
   final NoteImages images;
+
+  /// Quando definido (folha unificada), novas imagens entram soltas/livres na
+  /// página em vez de presas como blocos lineares no fluxo de texto.
+  final Future<void> Function(
+    String mediaId,
+    String name,
+    int? widthPx,
+    int? heightPx,
+  )? onInsertFloatingImage;
 
   bool get active => context.mounted && !editor.isDisposed;
 
@@ -60,6 +74,11 @@ class EditorMediaActions {
       throw const FormatException('Escolha uma imagem de até 32 MB.');
     }
     final id = await images.import(bytes, name);
+    if (onInsertFloatingImage != null) {
+      final asset = await images.getAsset(id);
+      await onInsertFloatingImage!(id, name, asset?.widthPx, asset?.heightPx);
+      return;
+    }
     await insert(
       Node(
         type: 'study_image',

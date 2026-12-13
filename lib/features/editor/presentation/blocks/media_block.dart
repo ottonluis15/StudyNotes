@@ -15,10 +15,15 @@ import 'note_video_player.dart';
 /// com redimensionamento (alça lateral e slider), reposicionamento, legenda,
 /// player incorporado e marcações de timestamp.
 class MediaBlockBuilder extends BlockComponentBuilder {
-  MediaBlockBuilder(this.editor, this.images);
+  MediaBlockBuilder(
+    this.editor,
+    this.images, {
+    this.onDetachImageToCanvas,
+  });
 
   final EditorState editor;
   final NoteImages images;
+  final Future<void> Function(Node node)? onDetachImageToCanvas;
 
   @override
   BlockComponentWidget build(BlockComponentContext context) => _MediaBlock(
@@ -26,6 +31,7 @@ class MediaBlockBuilder extends BlockComponentBuilder {
         node: context.node,
         editor: editor,
         images: images,
+        onDetachImageToCanvas: onDetachImageToCanvas,
       );
 }
 
@@ -35,10 +41,12 @@ class _MediaBlock extends BlockComponentStatefulWidget {
     required super.node,
     required this.editor,
     required this.images,
+    this.onDetachImageToCanvas,
   }) : super(configuration: const BlockComponentConfiguration());
 
   final EditorState editor;
   final NoteImages images;
+  final Future<void> Function(Node node)? onDetachImageToCanvas;
 
   @override
   State<_MediaBlock> createState() => _MediaBlockState();
@@ -103,6 +111,9 @@ class _MediaBlockState extends State<_MediaBlock> {
           ],
           node,
         );
+      case 'detach_free':
+        await widget.onDetachImageToCanvas?.call(node);
+        return;
       case 'caption':
         await _editCaption();
         return;
@@ -695,20 +706,25 @@ class _MediaBlockState extends State<_MediaBlock> {
                   tooltip: 'Opções do bloco',
                   onSelected: _change,
                   itemBuilder: (_) => [
-                    if (isImage) ...const [
-                      PopupMenuItem(
+                    if (isImage) ...[
+                      if (widget.onDetachImageToCanvas != null)
+                        const PopupMenuItem(
+                          value: 'detach_free',
+                          child: Text('Soltar livre na folha'),
+                        ),
+                      const PopupMenuItem(
                         value: 'caption',
                         child: Text('Editar legenda'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'left',
                         child: Text('Alinhar à esquerda'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'center',
                         child: Text('Centralizar'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'right',
                         child: Text('Alinhar à direita'),
                       ),

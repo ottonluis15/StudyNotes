@@ -8,7 +8,7 @@ import 'package:uuid/uuid.dart';
 const inkPage = Size(1000, 720);
 const drawingNodeType = 'study_drawing';
 
-/// Padrões de folha disponíveis para o canvas de escrita à mão.
+/// Padrões de folha disponíveis para o canvas de escrita à mão e caderno unificado.
 enum DrawingPaperStyle {
   blank('blank', 'Em branco'),
   lined('lined', 'Pautado'),
@@ -43,43 +43,86 @@ class InkPoint {
 /// Traço vetorial imutável. Cada amostra ocupa exatamente 20 bytes little-endian
 /// (5 × Float32): X, Y, pressão normalizada [0..1], inclinação e orientação (rad).
 class InkStroke {
-  InkStroke(this.id, this.tool, this.argb, this.width, List<InkPoint> samples)
-      : points = List.unmodifiable(samples);
+  InkStroke(
+    this.id,
+    this.tool,
+    this.argb,
+    this.width,
+    List<InkPoint> samples, {
+    double? opacity,
+  })  : points = List.unmodifiable(samples),
+        opacity = (opacity ?? defaultOpacityForTool(tool)).clamp(0.05, 1.0);
 
   final String id;
   final String tool;
   final int argb;
   final double width;
+  final double opacity;
   final List<InkPoint> points;
 
   static const uuid = Uuid();
 
+  static double defaultOpacityForTool(String tool) => switch (tool) {
+        'marker' => 0.34,
+        'pencil' => 0.72,
+        _ => 1.0,
+      };
+
   bool get marker => tool == 'marker';
-  double get opacity => marker ? 0.34 : 1.0;
+  bool get fountain => tool == 'fountain';
+  bool get pencil => tool == 'pencil';
 
   late final Rect bounds = geometry.getBounds();
 
   late final Path geometry = () {
     final path = Path();
     for (var i = 0; i < points.length; ++i) {
-      append(path, i == 0 ? null : points[i - 1], points[i], width, marker);
+      append(
+        path,
+        i == 0 ? null : points[i - 1],
+        points[i],
+        width,
+        marker,
+        tool: tool,
+      );
     }
     return path;
   }();
 
   /// Une os segmentos em uma única silhueta para opacidade uniforme no marca-texto
-  /// e variação orgânica por pressão, inclinação (`tilt`) e direção (`orientation`).
+  /// e variação orgânica por pincel, pressão, inclinação (`tilt`) e direção (`orientation`).
   static void append(
     Path path,
     InkPoint? previous,
     InkPoint point,
     double width,
-    bool marker,
-  ) {
+    bool marker, {
+    String? tool,
+  }) {
+    final effectiveTool = tool ?? (marker ? 'marker' : 'pen');
+
     double radius(InkPoint p, {double? strokeAngle}) {
-      final base = width * (marker ? 1.45 : 0.5) * (0.35 + 1.1 * p.pressure);
       final tiltSin = math.sin(p.tilt.abs().clamp(0.0, math.pi / 2));
-      // Quando a caneta está inclinada, modula a espessura conforme o ângulo da ponta.
+      if (effectiveTool == 'marker') {
+        final base = width * 1.45 * (0.75 + 0.35 * p.pressure);
+        return base * (1.0 + 0.35 * tiltSin);
+      }
+      if (effectiveTool == 'fountain') {
+        // Ponta caligráfica: variação acentuada de pressão + ângulo da pena.
+        final nibAngle = p.orientation == 0 ? math.pi / 4 : p.orientation;
+        final directional = strokeAngle == null
+            ? 0.85
+            : 0.38 + 0.62 * math.sin(strokeAngle - nibAngle).abs();
+        final pressureCurve = 0.22 + 1.35 * math.pow(p.pressure.clamp(0.0, 1.0), 1.15);
+        return width * 0.58 * pressureCurve * directional * (1.0 + 0.35 * tiltSin);
+      }
+      if (effectiveTool == 'pencil') {
+        // Lápis: largura mais suave e sensível à inclinação para sombreamento.
+        final base = width * 0.44 * (0.45 + 0.8 * p.pressure);
+        return base * (1.0 + 1.15 * tiltSin);
+      }
+      // Caneta esferográfica padrão (`pen` / `ruler`).
+      final base = width * 0.5 * (0.35 + 1.1 * p.pressure);
       final directional = strokeAngle == null || tiltSin < 0.05
           ? 1.0
           : 0.78 + 0.22 * math.sin(strokeAngle - p.orientation).abs();
@@ -113,6 +156,7 @@ class InkStroke {
     Offset origin,
     Offset target, {
     bool forceSnap = false,
+    Size pageBounds = inkPage,
   }) {
     final diff = target - origin;
     final length = diff.distance;
@@ -126,8 +170,8 @@ class InkStroke {
 
     final snapped = origin + Offset(math.cos(nearest), math.sin(nearest)) * length;
     return Offset(
-      snapped.dx.clamp(0.0, inkPage.width),
-      snapped.dy.clamp(0.0, inkPage.height),
+      snapped.dx.clamp(0.0, pageBounds.width),
+      snapped.dy.clamp(0.0, pageBounds.height),
     );
   }
 
@@ -155,6 +199,7 @@ class InkStroke {
     'tool': tool,
     'color': argb,
     'width': width,
+    'opacity': opacity,
     'points': base64Encode(bytes),
   };
 
@@ -165,9 +210,11 @@ class InkStroke {
     }
     final data = ByteData.sublistView(decoded);
     double at(int i) => data.getFloat32(i, Endian.little);
+    final tool = value['tool'] as String;
+    final rawOpacity = (value['opacity'] as num?)?.toDouble();
     return InkStroke(
       value['id'] as String,
-      value['tool'] as String,
+      tool,
       value['color'] as int,
       (value['width'] as num).toDouble(),
       [
@@ -179,6 +226,7 @@ class InkStroke {
             at(i + 16),
           ),
       ],
+      opacity: rawOpacity,
     );
   }
 
@@ -189,18 +237,81 @@ class InkStroke {
         argb,
         width,
         points.map((p) => p.shifted(delta)).toList(),
+        opacity: opacity,
       );
 
-  InkStroke recolored(int nextArgb) =>
-      InkStroke(uuid.v4(), tool, nextArgb, width, points);
+  InkStroke recolored(int nextArgb) => InkStroke(
+        uuid.v4(),
+        tool,
+        nextArgb,
+        width,
+        points,
+        opacity: opacity,
+      );
 
-  InkStroke resized(double nextWidth) =>
-      InkStroke(uuid.v4(), tool, argb, nextWidth, points);
+  InkStroke resized(double nextWidth) => InkStroke(
+        uuid.v4(),
+        tool,
+        argb,
+        nextWidth,
+        points,
+        opacity: opacity,
+      );
 
-  InkStroke duplicated({Offset offset = const Offset(20, 20)}) {
-    final safeDx = offset.dx.clamp(-bounds.left, inkPage.width - bounds.right);
-    final safeDy = offset.dy.clamp(-bounds.top, inkPage.height - bounds.bottom);
+  InkStroke withOpacity(double nextOpacity) => InkStroke(
+        uuid.v4(),
+        tool,
+        argb,
+        width,
+        points,
+        opacity: nextOpacity,
+      );
+
+  InkStroke duplicated({
+    Offset offset = const Offset(20, 20),
+    Size pageBounds = inkPage,
+  }) {
+    final safeDx = offset.dx.clamp(-bounds.left, pageBounds.width - bounds.right);
+    final safeDy = offset.dy.clamp(-bounds.top, pageBounds.height - bounds.bottom);
     return moved(Offset(safeDx.toDouble(), safeDy.toDouble()));
+  }
+
+  /// Divide o traço removendo pontos dentro do raio da borracha de precisão.
+  /// Retorna os sub-traços restantes (vazio se o traço inteiro foi apagado).
+  List<InkStroke> erasePointsNear(Offset a, Offset b, double radius) {
+    final hitRadius = radius + width * (marker ? 1.5 : 0.6);
+    final area = Rect.fromPoints(a, b).inflate(hitRadius);
+    if (!area.overlaps(bounds)) return [this];
+
+    var anyRemoved = false;
+    final segments = <List<InkPoint>>[];
+    var current = <InkPoint>[];
+    for (final pt in points) {
+      if (_distance(pt.position, a, b) <= hitRadius) {
+        anyRemoved = true;
+        if (current.isNotEmpty) {
+          segments.add(current);
+          current = <InkPoint>[];
+        }
+      } else {
+        current.add(pt);
+      }
+    }
+    if (current.isNotEmpty) segments.add(current);
+    if (!anyRemoved) return [this];
+
+    return [
+      for (final seg in segments)
+        if (seg.isNotEmpty)
+          InkStroke(
+            uuid.v4(),
+            tool,
+            argb,
+            width,
+            seg,
+            opacity: opacity,
+          ),
+    ];
   }
 
   bool intersects(Rect box) {

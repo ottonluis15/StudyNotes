@@ -82,9 +82,17 @@ String _renderNoteMarkdown(ExportNote note) {
           }
           text = lines.join('\n');
         case 'image':
+        case 'canvas_image':
         case 'drawing':
+        case 'page_ink':
+          if (!note.assets.containsKey(b.asset)) {
+            text = '';
+            break;
+          }
           final label = b.attributes['name'] as String? ??
-              (b.type == 'drawing' ? 'Desenho' : 'Imagem');
+              (b.type == 'drawing' || b.type == 'page_ink'
+                  ? 'Desenho'
+                  : 'Imagem');
           final caption = b.caption;
           text = caption.isEmpty
               ? '![${_escape(label)}](${b.asset})'
