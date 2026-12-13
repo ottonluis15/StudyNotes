@@ -8,15 +8,19 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/layout/breakpoints.dart';
 import '../../core/widgets/empty_state.dart';
+import '../../features/editor/presentation/editor_shortcuts.dart';
 import '../../features/editor/presentation/note_editor_pane.dart';
 import '../../features/notes/presentation/note_list_pane.dart';
 import '../../features/notes/presentation/notes_providers.dart';
+import '../../features/notes/presentation/subject_notes_hub.dart';
 import '../../features/search/domain/search_result.dart';
 import '../../features/search/presentation/command_palette_dialog.dart';
 import '../../features/subjects/presentation/subject_form_dialog.dart';
+import '../../features/subjects/presentation/subjects_home_pane.dart';
 import '../../features/subjects/presentation/subjects_providers.dart';
 import '../../features/subjects/presentation/subjects_sidebar.dart';
 import '../../features/trash/presentation/trash_pane.dart';
+import '../../features/tutorial/presentation/tutorial_page.dart';
 import '../di/providers.dart';
 import 'compact_workspace.dart';
 
@@ -30,6 +34,10 @@ class _CreateNoteIntent extends Intent {
 
 class _ToggleFocusIntent extends Intent {
   const _ToggleFocusIntent();
+}
+
+class _ShowShortcutsIntent extends Intent {
+  const _ShowShortcutsIntent();
 }
 
 /// Shell adaptativo:
@@ -46,11 +54,17 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
 
     final isExpanded = sizeClass == ScreenSizeClass.expanded;
     final section = ref.watch(workspaceSectionProvider);
+    final isHome = section == WorkspaceSection.home;
+    final isTutorial = section == WorkspaceSection.tutorial;
     final isTrash = section == WorkspaceSection.trash;
+    final isSubjectHub = section == WorkspaceSection.subject;
     final selectedSubjectId = ref.watch(selectedSubjectIdProvider);
     final selectedNoteId = ref.watch(selectedNoteIdProvider);
-    final focusMode =
-        !isTrash && ref.watch(focusModeProvider) && selectedNoteId != null;
+    final focusMode = !isTrash &&
+        !isHome &&
+        !isTutorial &&
+        ref.watch(focusModeProvider) &&
+        selectedNoteId != null;
     final notesAsync = ref.watch(filteredNotesProvider);
     final activeSubjects =
         ref.watch(activeSubjectsProvider).valueOrNull ?? const [];
@@ -59,10 +73,12 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
         : ref.watch(subjectByIdProvider(selectedSubjectId)).valueOrNull;
 
     final headerTitle = switch (section) {
+      WorkspaceSection.home => 'Início',
       WorkspaceSection.allNotes => 'Todas as notas',
       WorkspaceSection.pinned => 'Fixadas',
       WorkspaceSection.archived => 'Arquivadas',
       WorkspaceSection.trash => 'Lixeira',
+      WorkspaceSection.tutorial => 'Tutorial',
       WorkspaceSection.subject => selectedSubject?.name ?? 'Notas',
     };
 
@@ -124,6 +140,10 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
             _ToggleFocusIntent(),
         SingleActivator(LogicalKeyboardKey.backslash, meta: true):
             _ToggleFocusIntent(),
+        SingleActivator(LogicalKeyboardKey.semicolon, control: true):
+            _ShowShortcutsIntent(),
+        SingleActivator(LogicalKeyboardKey.semicolon, meta: true):
+            _ShowShortcutsIntent(),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
@@ -142,6 +162,12 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
           _ToggleFocusIntent: CallbackAction<_ToggleFocusIntent>(
             onInvoke: (_) {
               ref.read(focusModeProvider.notifier).state = !focusMode;
+              return null;
+            },
+          ),
+          _ShowShortcutsIntent: CallbackAction<_ShowShortcutsIntent>(
+            onInvoke: (_) {
+              unawaited(showEditorShortcutsDialog(context));
               return null;
             },
           ),
@@ -175,7 +201,52 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                       onOpenSearch: openPalette,
                       onOpenSettings: () => unawaited(context.push('/settings')),
                     ),
-                  if (isTrash)
+                  if (isHome)
+                    Expanded(
+                      child: Builder(
+                        builder: (ctx) => SubjectsHomePane(
+                          leading: isExpanded
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Menu',
+                                  icon: const Icon(LucideIcons.menu, size: 19),
+                                  onPressed: () =>
+                                      Scaffold.of(ctx).openDrawer(),
+                                ),
+                          onOpenSearch: openPalette,
+                          onOpenTutorial: () {
+                            ref.read(workspaceSectionProvider.notifier).state =
+                                WorkspaceSection.tutorial;
+                            ref.read(selectedNoteIdProvider.notifier).state =
+                                null;
+                          },
+                          onOpenSubject: (subject) {
+                            ref.read(selectedSubjectIdProvider.notifier).state =
+                                subject.id;
+                            ref.read(workspaceSectionProvider.notifier).state =
+                                WorkspaceSection.subject;
+                            ref.read(selectedNoteIdProvider.notifier).state =
+                                null;
+                          },
+                        ),
+                      ),
+                    )
+                  else if (isTutorial)
+                    Expanded(
+                      child: Builder(
+                        builder: (ctx) => TutorialPane(
+                          leading: isExpanded
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Menu',
+                                  icon: const Icon(LucideIcons.menu, size: 19),
+                                  onPressed: () =>
+                                      Scaffold.of(ctx).openDrawer(),
+                                ),
+                        ),
+                      ),
+                    )
+                  else if (isTrash)
                     Expanded(
                       child: Builder(
                         builder: (ctx) => TrashPane(
@@ -189,6 +260,53 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                                 ),
                         ),
                       ),
+                    )
+                  else if (isSubjectHub && selectedSubject != null)
+                    Expanded(
+                      child: selectedNoteId == null
+                          ? Builder(
+                              builder: (ctx) => SubjectNotesHub(
+                                subject: selectedSubject,
+                                notesAsync: notesAsync,
+                                leading: isExpanded
+                                    ? null
+                                    : IconButton(
+                                        tooltip: 'Menu',
+                                        icon: const Icon(
+                                          LucideIcons.menu,
+                                          size: 19,
+                                        ),
+                                        onPressed: () =>
+                                            Scaffold.of(ctx).openDrawer(),
+                                      ),
+                                onBackToHome: () {
+                                  ref
+                                      .read(workspaceSectionProvider.notifier)
+                                      .state = WorkspaceSection.home;
+                                  ref
+                                      .read(selectedSubjectIdProvider.notifier)
+                                      .state = null;
+                                  ref
+                                      .read(selectedNoteIdProvider.notifier)
+                                      .state = null;
+                                },
+                                onOpenSearch: openPalette,
+                                onRetry: () =>
+                                    ref.invalidate(filteredNotesProvider),
+                                onOpenNote: (n) => ref
+                                    .read(selectedNoteIdProvider.notifier)
+                                    .state = n.id,
+                                onCreateNote: () => unawaited(createNote()),
+                              ),
+                            )
+                          : NoteEditorPane(
+                              key: ValueKey(selectedNoteId),
+                              noteId: selectedNoteId,
+                              showBackButton: true,
+                              onBack: () => ref
+                                  .read(selectedNoteIdProvider.notifier)
+                                  .state = null,
+                            ),
                     )
                   else ...[
                     if (!focusMode)

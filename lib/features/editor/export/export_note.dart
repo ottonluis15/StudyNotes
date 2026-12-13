@@ -119,6 +119,7 @@ class ExportNote {
     });
 
     var pageConfig = const NotePageConfig();
+    final pageConfigsByIndex = <int, NotePageConfig>{};
     final filteredRows = <NoteBlockRow>[];
     for (final row in rows) {
       if (row.type == pageConfigBlockType) {
@@ -126,8 +127,19 @@ class ExportNote {
           pageConfig = NotePageConfig.fromJson(
             jsonDecode(row.contentJson) as Map<String, dynamic>,
           );
+          pageConfigsByIndex[0] = pageConfig;
         } catch (_) {}
       } else {
+        if (row.type == pageSheetBlockType) {
+          try {
+            final map = jsonDecode(row.contentJson) as Map<String, dynamic>;
+            final idx = (map['pageIndex'] as num?)?.toInt() ?? 1;
+            final rawCfg = map['pageConfig'];
+            if (rawCfg is Map<String, dynamic>) {
+              pageConfigsByIndex[idx] = NotePageConfig.fromJson(rawCfg);
+            }
+          } catch (_) {}
+        }
         filteredRows.add(row);
       }
     }
@@ -185,16 +197,18 @@ class ExportNote {
           kUnifiedPageWidth,
           maxY.clamp(480.0, 2600.0),
         );
+        final pageIdx = (b.attributes['pageIndex'] as num?)?.toInt() ?? 0;
+        final sheetConfig = pageConfigsByIndex[pageIdx] ?? pageConfig;
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder);
         PaperBackgroundPainter.paintPaper(
           canvas,
           exportSize,
-          config: pageConfig,
+          config: sheetConfig,
           themeSurface: const ui.Color(0xFFFFFFFF),
         );
         final isDark =
-            pageConfig.isDarkBackground(const ui.Color(0xFFFFFFFF));
+            sheetConfig.isDarkBackground(const ui.Color(0xFFFFFFFF));
         for (final s in strokes) {
           UnifiedInkStrokesPainter.paintStroke(
             canvas,

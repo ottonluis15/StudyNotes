@@ -37,11 +37,19 @@ final searchRepositoryProvider = Provider<SearchRepository>((ref) {
 final editorSaveCallbacksProvider =
     Provider((ref) => <Future<void> Function()>{});
 
-/// Visão ativa na barra lateral desktop/tablet.
-enum WorkspaceSection { allNotes, pinned, subject, archived, trash }
+/// Visão ativa na barra lateral desktop/tablet e na página inicial.
+enum WorkspaceSection {
+  home,
+  allNotes,
+  pinned,
+  subject,
+  archived,
+  trash,
+  tutorial,
+}
 
 final workspaceSectionProvider = StateProvider<WorkspaceSection>(
-  (ref) => WorkspaceSection.allNotes,
+  (ref) => WorkspaceSection.home,
 );
 
 final selectedSubjectIdProvider = StateProvider<String?>((ref) => null);

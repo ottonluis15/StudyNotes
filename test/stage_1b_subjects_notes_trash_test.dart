@@ -162,8 +162,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Estado vazio inicial.
-      expect(find.text('Selecione ou crie uma nota'), findsOneWidget);
+      // Estado vazio inicial na Página Inicial de Matérias.
+      expect(find.text('Nenhuma matéria criada'), findsOneWidget);
 
       // Cria matéria e nota.
       final sub = await db.subjectDao.createSubject(
@@ -175,6 +175,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Química'), findsWidgets);
+      // Abre a central visual da matéria clicando nela.
+      await tester.tap(find.text('Química').last);
+      await tester.pumpAndSettle();
       expect(find.text('Estequiometria'), findsOneWidget);
 
       // Move nota para lixeira via repositório e abre a seção Lixeira na sidebar.

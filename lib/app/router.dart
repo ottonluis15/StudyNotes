@@ -6,6 +6,7 @@ import '../features/notes/presentation/notes_page.dart';
 import '../features/search/presentation/search_and_tags_page.dart';
 import '../features/settings/presentation/settings_page.dart';
 import '../features/trash/presentation/trash_page.dart';
+import '../features/tutorial/presentation/tutorial_page.dart';
 import 'shell/adaptive_workspace_shell.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -39,6 +40,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsPage(),
+      ),
+      GoRoute(
+        path: '/tutorial',
+        builder: (context, state) => const TutorialPage(),
       ),
     ],
   );

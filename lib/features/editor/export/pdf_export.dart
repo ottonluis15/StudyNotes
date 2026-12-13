@@ -123,6 +123,33 @@ List<pw.Widget> _buildNoteWidgets(
           ),
         );
       }
+    } else if (b.type == 'page_sheet') {
+      final pageNum = ((b.attributes['pageIndex'] as num?)?.toInt() ?? 1) + 1;
+      items.add(pw.NewPage());
+      items.add(
+        pw.Text(
+          'Folha $pageNum',
+          style: const pw.TextStyle(
+            fontSize: 10,
+            color: PdfColors.grey600,
+            fontWeight: pw.FontWeight.bold,
+          ),
+        ),
+      );
+      items.add(pw.SizedBox(height: 6));
+      final text = b.row.plainText.trim();
+      if (text.isNotEmpty) {
+        for (final line in text.split('\n')) {
+          if (line.trim().isEmpty) continue;
+          items.add(
+            pw.Text(
+              line,
+              style: const pw.TextStyle(fontSize: 11.5, lineSpacing: 2.5),
+            ),
+          );
+          items.add(pw.SizedBox(height: 4));
+        }
+      }
     } else if (b.type == 'divider') {
       items.add(pw.Divider());
     } else if (b.type == 'code') {

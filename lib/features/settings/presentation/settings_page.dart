@@ -113,6 +113,12 @@ class SettingsPage extends ConsumerWidget {
                 child: Column(
                   children: [
                     _ShortcutRow(
+                        'Mostrar todos os atalhos (global)', 'Ctrl / Cmd + ;'),
+                    Divider(),
+                    _ShortcutRow('Nova folha / Folha ant. e próx.',
+                        'Ctrl+Alt+N · Alt+PgUp/Dn'),
+                    Divider(),
+                    _ShortcutRow(
                         'Busca rápida (Command Palette)', 'Ctrl / Cmd + K'),
                     Divider(),
                     _ShortcutRow(

@@ -10,7 +10,8 @@ import 'package:study_notes/app/app.dart';
 import 'package:study_notes/app/di/providers.dart';
 import 'package:study_notes/app/router.dart';
 import 'package:study_notes/data/local/database.dart';
-import 'package:study_notes/features/notes/presentation/note_list_pane.dart';
+import 'package:study_notes/features/editor/application/document_mapper.dart';
+import 'package:study_notes/features/notes/presentation/subject_notes_hub.dart';
 import 'package:study_notes/features/settings/presentation/settings_providers.dart';
 import 'package:study_notes/features/subjects/presentation/subjects_page.dart';
 import 'package:study_notes/features/subjects/presentation/subjects_sidebar.dart';
@@ -154,15 +155,15 @@ void main() {
       expect(find.byType(AppFlowyEditor), findsOneWidget);
       expect(find.byType(SubjectsSidebar),
           w > 1024 ? findsOneWidget : findsNothing);
-      expect(
-          find.byType(NoteListPane), w >= 600 ? findsOneWidget : findsNothing);
       expect(find.text('Revolução Industrial'), findsWidgets);
     }
-    expect((await db.noteDao.getBlocksForNote(note)).single.plainText,
-        'Conteúdo da aula');
+    final flowBlocks = (await db.noteDao.getBlocksForNote(note))
+        .where((b) => !DocumentMapper.isCanvasMetaType(b.type))
+        .toList();
+    expect(flowBlocks.single.plainText, 'Conteúdo da aula');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.byType(NoteListPane), findsOneWidget);
+    expect(find.byType(SubjectNotesHub), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(SubjectsPage), findsOneWidget);

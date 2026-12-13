@@ -8,16 +8,16 @@ Repositório oficial: [github.com/ottonluis15/StudyNotes](https://github.com/ott
 
 ## Funcionalidades
 
-### Organização
-- **Matérias > Notas** com cor, ícone personalizado, ordenação, arquivamento e contagem automática de notas.
-- **CRUD completo** de matérias e notas (criar, renomear, fixar, duplicar, mover entre matérias inclusive arrastando no desktop).
-- **Lixeira com restauração em lote** (`delete_batch_id`), restaurando matérias com exatamente as notas excluídas junto delas.
-- **Tags globais** com cor, múltiplas tags por nota e filtros combináveis.
-- **Busca global instantânea (SQLite FTS5)** por título, conteúdo e tags, ignorando acentos (`matematica` encontra `Matemática`), além de **Command Palette (`Ctrl/Cmd + K`)** no desktop.
+### Organização, Página Inicial e Central Visual (v1.2.0)
+- **Página Inicial de Matérias com capas**: exibe todas as matérias como cadernos. A **capa padrão** mostra automaticamente a miniatura real da **primeira nota criada** na matéria; no menu `⋮` → **Personalizar capa**, você pode **desenhar a própria capa** (com pincéis, balde e fundo) ou **escolher uma imagem**.
+- **Central visual da matéria (galeria)**: ao clicar em uma matéria, abre a grade visual com miniaturas reais da 1ª folha de todas as notas, seleção múltipla (duplicar, mover e enviar para lixeira em lote), botão **Foto** (cria uma nota já com a imagem livre posicionada), busca local, filtros por tag e alternância Grade/Lista.
+- **Aba Tutorial**: guia simples e ilustrado dentro do app ensinando matérias, capas, modo caderno, múltiplas folhas, imagens livres, caneta/balde e gestos no Android.
+- **CRUD completo & Lixeira com restauração em lote** (`delete_batch_id`), **Tags globais** e **Busca global instantânea (SQLite FTS5)** ignorando acentos (`matematica` encontra `Matemática`), além do **Command Palette (`Ctrl/Cmd + K`)**.
 
 ### Editor unificado (Folha de Caderno + Imagens Livres + Desenho)
 Tudo funciona em uma **única folha unificada** com largura lógica consistente entre Windows, macOS, Linux, Android e iOS:
 
+- **Múltiplas folhas na mesma nota**: adicione quantas folhas quiser (`+ Nova folha` ou `Ctrl/Cmd + Alt + N`), navegue entre páginas (`< Folha 1 / N >`), escolha ver as folhas **individualmente**, **uma embaixo da outra** ou **lado a lado**, duplique ou exclua folhas — herdando automaticamente o papel/cor da folha atual e exportando cada folha como páginas separadas no PDF.
 - **Papel e cor de fundo personalizáveis**:
   - Cores prontas: **Branco papel** (padrão `#FFFFFF`), Creme caderno, Cinza suave, Azul suave, Verde suave, Quadro escuro e **Seguir tema**, com contraste automático do texto e das linhas mesmo quando o app está no modo escuro.
   - Estilos realistas: **Em branco**, **Pautado** (com linha vertical de margem opcional), **Quadriculado** e **Pontilhado**, com espaçamento configurável (`Estreito 24 px`, `Padrão 32 px`, `Largo 40 px`).
@@ -42,14 +42,17 @@ Tudo funciona em uma **única folha unificada** com largura lógica consistente 
 ### Navegação geral (Desktop)
 | Ação | Atalho |
 |---|---|
+| **Mostrar todos os atalhos (global)** | `Ctrl / Cmd + ;` |
 | Busca rápida (Command Palette) | `Ctrl / Cmd + K` |
 | Nova nota na matéria atual | `Ctrl / Cmd + N` |
 | Alternar modo foco | `Ctrl / Cmd + \` |
 | Abrir guia rápido de atalhos no editor | `Ctrl / Cmd + /` |
 
-### Folha unificada, Modos e Zoom
+### Folha unificada, Múltiplas folhas, Modos e Zoom
 | Ação | Atalho |
 |---|---|
+| **Adicionar nova folha na nota** | `Ctrl / Cmd + Alt + N` |
+| **Folha anterior / Próxima folha** | `Alt + PageUp` / `Alt + PageDown` |
 | Modo **Texto** | `Alt + 1` |
 | Modo **Caneta** (desenhar sobre a folha) | `Alt + 2` |
 | Modo **Mover** (imagens livres) | `Alt + 3` |
@@ -170,7 +173,30 @@ O aplicativo funciona 100% offline sem conta. Para ativar a sincronização entr
 
 ---
 
-## Gerando builds de produção
+## Compilando o APK Android direto no GitHub (sem Android Studio)
+
+O repositório já conta com o workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) pronto para compilar o app Android na nuvem do GitHub:
+
+### Opção 1 — Compilar manualmente pelo navegador
+1. Acesse a aba **Actions** do repositório no GitHub.
+2. No menu à esquerda, clique em **Build Android APK**.
+3. Clique em **Run workflow** → **Run workflow** (marque opcionalmente gerar `.aab` se quiser subir na Google Play).
+4. Ao finalizar (~4–6 min), clique na execução concluída e baixe o arquivo em **Artifacts** (`CadernoDeEstudos-Android-v1.2.0`), contendo:
+   - `CadernoDeEstudos-v1.2.0-android-universal.apk` (funciona em qualquer Android)
+   - `CadernoDeEstudos-v1.2.0-android-arm64.apk` (mais leve, para celulares modernos 64 bits)
+
+### Opção 2 — Gerar automaticamente na aba Releases (por tag)
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+O GitHub compila os APKs e o `.aab` automaticamente e anexa tudo na página **Releases** do repositório.
+
+*(Opcional para publicação na Google Play Store: adicione os Secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` e `ANDROID_KEY_PASSWORD` em **Settings → Secrets and variables → Actions**; sem eles, o workflow assina automaticamente para instalação direta no celular.)*
+
+---
+
+## Gerando builds localmente
 
 ```bash
 # Windows (pasta pronta em build/windows/x64/runner/Release/)

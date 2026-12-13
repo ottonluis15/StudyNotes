@@ -59,6 +59,12 @@ String _renderNoteMarkdown(ExportNote note) {
       text = '${'#' * (b.heading + 1)} $text';
     } else {
       switch (b.type) {
+        case 'page_sheet':
+          final pageNum = ((b.attributes['pageIndex'] as num?)?.toInt() ?? 1) + 1;
+          final body = b.row.plainText.trim();
+          text = body.isEmpty
+              ? '---\n\n## Folha $pageNum'
+              : '---\n\n## Folha $pageNum\n\n${_escape(body)}';
         case 'divider':
           text = '---';
         case 'code':

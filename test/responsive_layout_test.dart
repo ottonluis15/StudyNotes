@@ -73,10 +73,10 @@ void main() {
   });
 
   for (final width in [680.0, 1200.0]) {
-    testWidgets('estado vazio cabe na janela de largura $width',
+    testWidgets('página inicial cabe na janela de largura $width',
         (tester) async {
       await show(tester, const AdaptiveWorkspaceShell(), Size(width, 350));
-      expect(find.text('Selecione ou crie uma nota'), findsOneWidget);
+      expect(find.text('Início · Matérias'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await closeScreen(tester);
     });

@@ -8,6 +8,7 @@ import '../../editor/export/export_actions.dart';
 import '../../editor/export/export_note.dart';
 import '../../notes/presentation/notes_providers.dart';
 import '../domain/subject_entity.dart';
+import 'cover_drawing_dialog.dart';
 import 'subject_form_dialog.dart';
 import 'subjects_providers.dart';
 
@@ -123,6 +124,12 @@ class _SubjectsSidebarState extends ConsumerState<SubjectsSidebar> {
             ),
             const SizedBox(height: 4),
             _NavTile(
+              icon: LucideIcons.house,
+              label: 'Início (Matérias)',
+              selected: section == WorkspaceSection.home,
+              onTap: () => _selectSection(WorkspaceSection.home, null),
+            ),
+            _NavTile(
               icon: LucideIcons.files,
               label: 'Todas as notas',
               selected: section == WorkspaceSection.allNotes,
@@ -133,6 +140,12 @@ class _SubjectsSidebarState extends ConsumerState<SubjectsSidebar> {
               label: 'Fixadas',
               selected: section == WorkspaceSection.pinned,
               onTap: () => _selectSection(WorkspaceSection.pinned, null),
+            ),
+            _NavTile(
+              icon: LucideIcons.circleHelp,
+              label: 'Tutorial',
+              selected: section == WorkspaceSection.tutorial,
+              onTap: () => _selectSection(WorkspaceSection.tutorial, null),
             ),
             _NavTile(
               icon: LucideIcons.trash2,
@@ -283,8 +296,11 @@ class _SubjectsSidebarState extends ConsumerState<SubjectsSidebar> {
 
   void _selectSection(WorkspaceSection section, String? subjectId) {
     ref.read(workspaceSectionProvider.notifier).state = section;
-    if (ref.read(selectedSubjectIdProvider) != subjectId ||
-        section == WorkspaceSection.trash) {
+    if (section == WorkspaceSection.subject ||
+        section == WorkspaceSection.home ||
+        section == WorkspaceSection.tutorial ||
+        section == WorkspaceSection.trash ||
+        ref.read(selectedSubjectIdProvider) != subjectId) {
       ref.read(selectedNoteIdProvider.notifier).state = null;
     }
     ref.read(selectedSubjectIdProvider.notifier).state = subjectId;
@@ -317,6 +333,8 @@ class _SubjectsSidebarState extends ConsumerState<SubjectsSidebar> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       switch (action) {
+        case 'cover':
+          await showSubjectCoverPickerSheet(context, ref, subject);
         case 'edit':
           await showSubjectFormDialog(context, existing: subject);
         case 'export_pdf':
@@ -486,6 +504,10 @@ class _SubjectSidebarTile extends StatelessWidget {
                     iconSize: 16,
                     onSelected: onAction,
                     itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'cover',
+                        child: Text('Personalizar capa'),
+                      ),
                       const PopupMenuItem(
                         value: 'edit',
                         child: Text('Renomear / Cor e ícone'),

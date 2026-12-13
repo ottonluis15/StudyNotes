@@ -95,3 +95,39 @@ Future<void> exportSubjectWithPicker(
     }
   }
 }
+
+/// Exporta uma única nota para PDF ou Markdown usando o seletor nativo.
+Future<void> exportNoteWithPicker(
+  BuildContext context,
+  WidgetRef ref, {
+  required String noteId,
+  required ExportFormat format,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await Future.wait(
+      ref.read(editorSaveCallbacksProvider).toList().map((flush) => flush()),
+    );
+    final db = ref.read(databaseProvider);
+    final snapshot = await ExportNote.load(db, NoteImages(db), noteId);
+    final file = format == ExportFormat.pdf
+        ? await exportPdf(snapshot)
+        : exportMarkdown(snapshot);
+    if (!context.mounted) return;
+    final savedPath = await saveExportFile(
+      file,
+      dialogTitle: 'Salvar nota exportada',
+    );
+    if (savedPath != null && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Nota exportada (${file.name}).')),
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Falha ao exportar a nota: $e')),
+      );
+    }
+  }
+}

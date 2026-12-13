@@ -310,9 +310,19 @@ List<CommandShortcutEvent> studyEditorCommandShortcuts(
   ];
 }
 
-/// Exibe referência rápida de atalhos de teclado e Markdown do editor.
-Future<void> showEditorShortcutsDialog(BuildContext context) {
+bool _shortcutsDialogOpen = false;
+
+/// Exibe referência completa de todos os atalhos de teclado e Markdown do app
+/// (acionada globalmente com `Ctrl/Cmd + ;`).
+Future<void> showEditorShortcutsDialog(BuildContext context) async {
+  if (_shortcutsDialogOpen) return;
+  _shortcutsDialogOpen = true;
   const rows = [
+    ('Mostrar todos os atalhos (global)', 'Ctrl/Cmd + ;'),
+    ('Busca rápida (Command Palette)', 'Ctrl/Cmd + K'),
+    ('Nova nota / Alternar modo foco', 'Ctrl/Cmd + N · Ctrl/Cmd + \\'),
+    ('Nova folha na nota', 'Ctrl/Cmd + Alt + N'),
+    ('Folha anterior / Próxima folha', 'Alt + PageUp / PageDown'),
     ('Modos Texto / Caneta / Mover', 'Alt + 1 / 2 / 3'),
     ('Aumentar / Diminuir zoom', 'Ctrl/Cmd + + / - · Ctrl + Scroll'),
     ('Ajustar folha / Centralizar', 'Ctrl/Cmd + 0 · Alt + C'),
@@ -320,66 +330,71 @@ Future<void> showEditorShortcutsDialog(BuildContext context) {
     ('Pincéis (Caneta / Tinteiro / Lápis / Marca)', 'P / T / L / M'),
     ('Balde / Borracha / Selecionar / Régua', 'G / E / S / R'),
     ('Espessura do pincel (- / +)', '[ / ]'),
+    ('Duplicar traços selecionados', 'Ctrl/Cmd + D'),
     ('Mover / Girar imagem selecionada', 'Setas · Q / E (ou [ / ])'),
-    ('Negrito / Itálico / Sublinhado', 'Ctrl/Cmd + B / I / U'),
-    ('Código inline', 'Ctrl/Cmd + E'),
+    ('Negrito / Itálico / Sublinhado / Código', 'Ctrl/Cmd + B / I / U / E'),
     ('Desfazer / Refazer', 'Ctrl/Cmd + Z / Y'),
     ('Títulos H1 / H2 / H3 · Parágrafo', 'Ctrl/Cmd + Alt + 1 / 2 / 3 / 0'),
     ('Lista numerada / marcadores / checklist', 'Ctrl/Cmd + Shift + 7 / 8 / 9'),
-    ('Citação / Bloco de código', 'Ctrl/Cmd + Shift + Q · Ctrl + Alt + C'),
+    ('Citação / Bloco de código / Divisor', 'Ctrl+Shift+Q · Ctrl+Alt+C · Ctrl+Shift+H'),
     ('Markdown rápido', '# · - · 1. · [] · > · ```'),
-    ('Busca rápida global / Atalhos', 'Ctrl/Cmd + K · Ctrl/Cmd + /'),
   ];
 
-  return showDialog<void>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Row(
-        children: [
-          Icon(LucideIcons.keyboard, size: 20),
-          SizedBox(width: 8),
-          Text('Atalhos do editor'),
-        ],
-      ),
-      content: SizedBox(
-        width: 420,
-        child: ListView.separated(
-          shrinkWrap: true,
-          itemCount: rows.length,
-          separatorBuilder: (_, __) => const Divider(height: 12),
-          itemBuilder: (context, i) {
-            final (label, keys) = rows[i];
-            final theme = Theme.of(context);
-            return Row(
-              children: [
-                Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
-                const SizedBox(width: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(6),
+  try {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(LucideIcons.keyboard, size: 20),
+            SizedBox(width: 8),
+            Expanded(child: Text('Todos os atalhos (Ctrl + ;)')),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: rows.length,
+            separatorBuilder: (_, __) => const Divider(height: 12),
+            itemBuilder: (context, i) {
+              final (label, keys) = rows[i];
+              final theme = Theme.of(context);
+              return Row(
+                children: [
+                  Expanded(
+                    child: Text(label, style: theme.textTheme.bodyMedium),
                   ),
-                  child: Text(
-                    keys,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontFamily: 'monospace',
-                      fontWeight: FontWeight.w600,
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      keys,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Fechar'),
+          ),
+        ],
       ),
-      actions: [
-        FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Fechar'),
-        ),
-      ],
-    ),
-  );
+    );
+  } finally {
+    _shortcutsDialogOpen = false;
+  }
 }

@@ -92,6 +92,27 @@ class PageInkController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sincroniza ferramenta, cor, espessura, opacidade e preferências de pincel
+  /// com outro controlador de folha (sem alterar traços ou histórico).
+  void copyBrushSettingsFrom(PageInkController other) {
+    final changed = _tool != other._tool ||
+        _color != other._color ||
+        _width != other._width ||
+        _opacity != other._opacity ||
+        _stabilizer != other._stabilizer ||
+        _quickShapeEnabled != other._quickShapeEnabled ||
+        _drawWithFinger != other._drawWithFinger;
+    if (!changed) return;
+    _tool = other._tool;
+    _color = other._color;
+    _width = other._width;
+    _opacity = other._opacity;
+    _stabilizer = other._stabilizer;
+    _quickShapeEnabled = other._quickShapeEnabled;
+    _drawWithFinger = other._drawWithFinger;
+    notifyListeners();
+  }
+
   void setTool(PageInkTool next) {
     if (_tool == next) return;
     final previous = _tool;

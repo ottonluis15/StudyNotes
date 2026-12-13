@@ -10,6 +10,7 @@ const double kUnifiedPageWidth = 860.0;
 const double kUnifiedPageMinHeight = 1180.0;
 
 const String pageConfigBlockType = 'page_config';
+const String pageSheetBlockType = 'page_sheet';
 const String canvasImageBlockType = 'canvas_image';
 const String pageInkBlockType = 'page_ink';
 
@@ -20,6 +21,16 @@ enum CanvasEditorMode {
   objects('Mover');
 
   const CanvasEditorMode(this.label);
+  final String label;
+}
+
+/// Modo de exibição quando a nota possui múltiplas folhas.
+enum PageLayoutMode {
+  single('Individual'),
+  vertical('Uma embaixo da outra'),
+  sideBySide('Lado a lado');
+
+  const PageLayoutMode(this.label);
   final String label;
 }
 
@@ -254,8 +265,46 @@ class FloatingImageItem {
   }
 }
 
-/// Estado agregado da folha unificada de uma nota para persistência junto aos
-/// blocos de texto em `note_blocks` e traços em `drawing_strokes`.
+/// Folha adicional (Folha 2, Folha 3, ...) dentro da mesma nota.
+@immutable
+class NotePageSheet {
+  const NotePageSheet({
+    required this.id,
+    required this.inkBlockId,
+    this.pageConfig = const NotePageConfig(),
+    this.floatingImages = const [],
+    this.pageStrokes = const [],
+    this.documentJson,
+  });
+
+  final String id;
+  final String inkBlockId;
+  final NotePageConfig pageConfig;
+  final List<FloatingImageItem> floatingImages;
+  final List<InkStroke> pageStrokes;
+
+  /// Documento serializado do AppFlowyEditor pertencente a esta folha extra.
+  final Map<String, dynamic>? documentJson;
+
+  NotePageSheet copyWith({
+    NotePageConfig? pageConfig,
+    List<FloatingImageItem>? floatingImages,
+    List<InkStroke>? pageStrokes,
+    Map<String, dynamic>? documentJson,
+  }) {
+    return NotePageSheet(
+      id: id,
+      inkBlockId: inkBlockId,
+      pageConfig: pageConfig ?? this.pageConfig,
+      floatingImages: floatingImages ?? this.floatingImages,
+      pageStrokes: pageStrokes ?? this.pageStrokes,
+      documentJson: documentJson ?? this.documentJson,
+    );
+  }
+}
+
+/// Estado agregado da folha unificada de uma nota (Folha 1 + folhas adicionais)
+/// para persistência junto aos blocos de texto em `note_blocks` e `drawing_strokes`.
 @immutable
 class NoteCanvasDocumentState {
   const NoteCanvasDocumentState({
@@ -264,6 +313,7 @@ class NoteCanvasDocumentState {
     this.pageConfig = const NotePageConfig(),
     this.floatingImages = const [],
     this.pageStrokes = const [],
+    this.extraPages = const [],
   });
 
   final String configBlockId;
@@ -271,11 +321,24 @@ class NoteCanvasDocumentState {
   final NotePageConfig pageConfig;
   final List<FloatingImageItem> floatingImages;
   final List<InkStroke> pageStrokes;
+  final List<NotePageSheet> extraPages;
+
+  int get totalPages => 1 + extraPages.length;
+
+  NotePageConfig pageConfigAt(int index) =>
+      index <= 0 ? pageConfig : extraPages[index - 1].pageConfig;
+
+  List<FloatingImageItem> floatingImagesAt(int index) =>
+      index <= 0 ? floatingImages : extraPages[index - 1].floatingImages;
+
+  List<InkStroke> pageStrokesAt(int index) =>
+      index <= 0 ? pageStrokes : extraPages[index - 1].pageStrokes;
 
   NoteCanvasDocumentState copyWith({
     NotePageConfig? pageConfig,
     List<FloatingImageItem>? floatingImages,
     List<InkStroke>? pageStrokes,
+    List<NotePageSheet>? extraPages,
   }) {
     return NoteCanvasDocumentState(
       configBlockId: configBlockId,
@@ -283,6 +346,7 @@ class NoteCanvasDocumentState {
       pageConfig: pageConfig ?? this.pageConfig,
       floatingImages: floatingImages ?? this.floatingImages,
       pageStrokes: pageStrokes ?? this.pageStrokes,
+      extraPages: extraPages ?? this.extraPages,
     );
   }
 }

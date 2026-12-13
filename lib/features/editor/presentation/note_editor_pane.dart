@@ -63,29 +63,53 @@ class NoteEditorPane extends ConsumerStatefulWidget {
     super.key,
     required this.noteId,
     this.showBackButton = false,
+    this.onBack,
   });
 
   final String noteId;
   final bool showBackButton;
+  final VoidCallback? onBack;
 
   @override
   ConsumerState<NoteEditorPane> createState() => _NoteEditorPaneState();
 }
 
+/// Estado vivo de cada folha aberta na nota (EditorState + PageInkController
+/// próprios), evitando descartar nós de `Document` ao alternar entre folhas e
+/// permitindo exibir todas as páginas individualmente, embaixo ou lado a lado.
+class _LivePageRuntime {
+  _LivePageRuntime({
+    required this.editorState,
+    required this.inkController,
+    required this.headerHeight,
+  });
+
+  final EditorState editorState;
+  final PageInkController inkController;
+  StreamSubscription<Object?>? txSubscription;
+  double headerHeight;
+
+  void dispose() {
+    unawaited(txSubscription?.cancel());
+    editorState.dispose();
+    inkController.dispose();
+  }
+}
+
 class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     with WidgetsBindingObserver {
   static const Uuid _uuid = Uuid();
-  static const double _minZoomScale = 0.25;
+  static const double _minZoomScale = 0.20;
   static const double _maxZoomScale = 4.0;
+  static const double _pageGap = 28.0;
 
-  EditorState? _editorState;
-  StreamSubscription<Object?>? _txSubscription;
+  final List<_LivePageRuntime> _pages = [];
+  bool _syncingBrushSettings = false;
   final TextEditingController _titleController = TextEditingController();
   final FocusNode _titleFocusNode = FocusNode();
   final FocusNode _canvasFocusNode = FocusNode(debugLabel: 'unified-canvas');
   final TransformationController _viewportController =
       TransformationController();
-  final PageInkController _inkController = PageInkController();
 
   late final NoteWrites _writes;
   late final Set<Future<void> Function()> _saveCallbacks;
@@ -104,8 +128,20 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     configBlockId: _uuid.v7(),
     inkBlockId: _uuid.v7(),
   );
+  int _activePageIndex = 0;
+  PageLayoutMode _pageLayoutMode = PageLayoutMode.single;
   CanvasEditorMode _mode = CanvasEditorMode.text;
   String? _selectedFloatingImageId;
+
+  _LivePageRuntime? get _activeRuntime =>
+      _pages.isEmpty ? null : _pages[_activePageIndex.clamp(0, _pages.length - 1)];
+  EditorState? get _editorState => _activeRuntime?.editorState;
+  PageInkController? get _activeInkController => _activeRuntime?.inkController;
+
+  NotePageConfig get _activePageConfig =>
+      _canvasState.pageConfigAt(_activePageIndex);
+  List<FloatingImageItem> get _activeFloatingImages =>
+      _canvasState.floatingImagesAt(_activePageIndex);
 
   bool _loading = true;
   bool _exporting = false;
@@ -115,7 +151,6 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
 
   double _lastViewportWidth = 0;
   double _lastViewportHeight = 0;
-  double _headerHeight = 96.0;
   double _currentScale = 1.0;
   bool _viewportInitialized = false;
 
@@ -136,7 +171,6 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     _writes = ref.read(noteWritesProvider);
     _saveCallbacks = ref.read(editorSaveCallbacksProvider);
     _saveCallbacks.add(_flushForBackup);
-    _inkController.onStrokesCommitted = _onPageStrokesChanged;
     _viewportController.addListener(_onViewportChanged);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadNote(widget.noteId));
@@ -160,6 +194,19 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     }
   }
 
+  void _disposePagesNow(List<_LivePageRuntime> toDispose) {
+    for (final p in toDispose) {
+      p.dispose();
+    }
+  }
+
+  void _disposePagesAfterFrame(List<_LivePageRuntime> toDispose) {
+    if (toDispose.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _disposePagesNow(toDispose);
+    });
+  }
+
   @override
   void dispose() {
     _saveCallbacks.remove(_flushForBackup);
@@ -168,15 +215,59 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     unawaited(_flushPendingSaves());
     _blocksSave.dispose();
     _titleSave.dispose();
-    unawaited(_txSubscription?.cancel());
-    _editorState?.dispose();
+    _disposePagesNow(List<_LivePageRuntime>.of(_pages));
+    _pages.clear();
     _titleController.dispose();
     _titleFocusNode.dispose();
     _canvasFocusNode.dispose();
     _viewportController.removeListener(_onViewportChanged);
     _viewportController.dispose();
-    _inkController.dispose();
     super.dispose();
+  }
+
+  _LivePageRuntime _createPageRuntime({
+    required String noteId,
+    required Document document,
+    required List<InkStroke> strokes,
+    required bool isFirstPage,
+    PageInkController? inheritBrushFrom,
+  }) {
+    final editorState = EditorState(document: document);
+    final inkController = PageInkController(initialStrokes: strokes);
+    if (inheritBrushFrom != null) {
+      inkController.copyBrushSettingsFrom(inheritBrushFrom);
+    }
+    final runtime = _LivePageRuntime(
+      editorState: editorState,
+      inkController: inkController,
+      headerHeight: isFirstPage ? 96.0 : 46.0,
+    );
+    inkController.onStrokesCommitted = (next) {
+      final idx = _pages.indexOf(runtime);
+      if (idx >= 0) _onPageStrokesChanged(idx, next);
+    };
+    inkController.addListener(() {
+      if (_syncingBrushSettings) return;
+      _syncingBrushSettings = true;
+      try {
+        for (final other in _pages) {
+          if (!identical(other.inkController, inkController)) {
+            other.inkController.copyBrushSettingsFrom(inkController);
+          }
+        }
+      } finally {
+        _syncingBrushSettings = false;
+      }
+    });
+    runtime.txSubscription = editorState.transactionStream.listen((event) {
+      if (event.$1 != TransactionTime.after) return;
+      final idx = _pages.indexOf(runtime);
+      if (idx >= 0) {
+        _ensurePageFitsDocument(idx, editorState);
+      }
+      _scheduleSaveNote(noteId);
+    });
+    return runtime;
   }
 
   void _onViewportChanged() {
@@ -204,16 +295,15 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   }
 
   Future<void> _loadNote(String noteId) async {
+    final oldPages = List<_LivePageRuntime>.of(_pages);
     setState(() {
       _loading = true;
       _loadError = null;
       _selectedFloatingImageId = null;
       _viewportInitialized = false;
+      _pages.clear();
     });
-    await _txSubscription?.cancel();
-    if (!mounted || widget.noteId != noteId) return;
-    _editorState?.dispose();
-    _editorState = null;
+    _disposePagesAfterFrame(oldPages);
 
     try {
       final dao = ref.read(databaseProvider).noteDao;
@@ -233,27 +323,39 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       if (!mounted || widget.noteId != noteId) return;
 
       final canvas = DocumentMapper.extractCanvasState(blocks);
-      final editorState = EditorState(
-        document: DocumentMapper.fromBlockRows(blocks),
-      );
+      final page0Doc = DocumentMapper.fromBlockRows(blocks);
+      final runtimes = <_LivePageRuntime>[
+        _createPageRuntime(
+          noteId: noteId,
+          document: page0Doc,
+          strokes: canvas.pageStrokes,
+          isFirstPage: true,
+        ),
+        for (final extra in canvas.extraPages)
+          _createPageRuntime(
+            noteId: noteId,
+            document: DocumentMapper.documentFromSheetJson(extra.documentJson),
+            strokes: extra.pageStrokes,
+            isFirstPage: false,
+          ),
+      ];
+
       _titleController.text = note.title;
       _loadedNoteId = noteId;
       _canvasState = canvas;
-      _inkController.replaceAll(canvas.pageStrokes);
-
-      _txSubscription = editorState.transactionStream.listen((event) {
-        if (event.$1 != TransactionTime.after) return;
-        _ensurePageFitsDocument(editorState);
-        _scheduleSaveNote(noteId, editorState);
-      });
+      _activePageIndex = 0;
 
       setState(() {
-        _editorState = editorState;
+        _pages
+          ..clear()
+          ..addAll(runtimes);
         _loading = false;
         _titleSave.status = SaveStatus.saved;
         _blocksSave.status = SaveStatus.saved;
       });
-      _ensurePageFitsDocument(editorState);
+      for (var i = 0; i < _pages.length; i++) {
+        _ensurePageFitsDocument(i, _pages[i].editorState);
+      }
     } catch (e) {
       if (mounted && widget.noteId == noteId) {
         setState(() {
@@ -271,11 +373,34 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     _titleSave.schedule(noteId, () => () => dao.updateNoteTitle(noteId, value));
   }
 
-  void _scheduleSaveNote(String noteId, EditorState editorState) {
+  void _captureAllExtraDocuments() {
+    if (_pages.length <= 1 || _canvasState.extraPages.isEmpty) return;
+    final updatedExtra = <NotePageSheet>[];
+    for (var i = 0; i < _canvasState.extraPages.length; i++) {
+      final sheet = _canvasState.extraPages[i];
+      if (i + 1 < _pages.length) {
+        updatedExtra.add(
+          sheet.copyWith(
+            documentJson: _pages[i + 1].editorState.document.toJson(),
+          ),
+        );
+      } else {
+        updatedExtra.add(sheet);
+      }
+    }
+    _canvasState =
+        _canvasState.copyWith(extraPages: List.unmodifiable(updatedExtra));
+  }
+
+  void _scheduleSaveNote(String noteId) {
     final dao = ref.read(databaseProvider).noteDao;
     _blocksSave.schedule(noteId, () {
+      _captureAllExtraDocuments();
+      final page0Doc = _pages.isNotEmpty
+          ? _pages.first.editorState.document
+          : Document.blank(withInitialText: true);
       final mapped = DocumentMapper.toBlockWriteModels(
-        editorState.document,
+        page0Doc,
         canvas: _canvasState,
       );
       return () => dao.saveNoteBlocks(
@@ -288,45 +413,293 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
 
   void _triggerCanvasSave() {
     final noteId = _loadedNoteId;
-    final editorState = _editorState;
-    if (noteId == null || editorState == null) return;
-    _scheduleSaveNote(noteId, editorState);
+    if (noteId == null || _pages.isEmpty) return;
+    _scheduleSaveNote(noteId);
   }
 
-  void _onPageConfigChanged(NotePageConfig next) {
+  void _onPageConfigChanged(NotePageConfig next, {int? pageIndex}) {
+    final idx = pageIndex ?? _activePageIndex;
     setState(() {
-      _canvasState = _canvasState.copyWith(pageConfig: next);
+      if (idx == 0) {
+        _canvasState = _canvasState.copyWith(pageConfig: next);
+      } else if (idx - 1 < _canvasState.extraPages.length) {
+        final extra = List<NotePageSheet>.of(_canvasState.extraPages);
+        extra[idx - 1] = extra[idx - 1].copyWith(pageConfig: next);
+        _canvasState =
+            _canvasState.copyWith(extraPages: List.unmodifiable(extra));
+      }
     });
     _triggerCanvasSave();
   }
 
-  void _onFloatingImagesChanged(List<FloatingImageItem> next) {
+  void _onFloatingImagesChanged(
+    List<FloatingImageItem> next, {
+    int? pageIndex,
+  }) {
+    final idx = pageIndex ?? _activePageIndex;
     setState(() {
-      _canvasState = _canvasState.copyWith(floatingImages: next);
+      if (idx == 0) {
+        _canvasState = _canvasState.copyWith(floatingImages: next);
+      } else if (idx - 1 < _canvasState.extraPages.length) {
+        final extra = List<NotePageSheet>.of(_canvasState.extraPages);
+        extra[idx - 1] = extra[idx - 1].copyWith(
+          floatingImages: List.unmodifiable(next),
+        );
+        _canvasState =
+            _canvasState.copyWith(extraPages: List.unmodifiable(extra));
+      }
     });
     _triggerCanvasSave();
   }
 
-  void _onPageStrokesChanged(List<InkStroke> next) {
-    _canvasState = _canvasState.copyWith(pageStrokes: next);
+  void _onPageStrokesChanged(int idx, List<InkStroke> next) {
+    if (idx == 0) {
+      _canvasState = _canvasState.copyWith(pageStrokes: next);
+    } else if (idx - 1 < _canvasState.extraPages.length) {
+      final extra = List<NotePageSheet>.of(_canvasState.extraPages);
+      extra[idx - 1] = extra[idx - 1].copyWith(
+        pageStrokes: List.unmodifiable(next),
+      );
+      _canvasState =
+          _canvasState.copyWith(extraPages: List.unmodifiable(extra));
+    }
     _triggerCanvasSave();
   }
 
-  void _expandPageHeight(double targetHeight) {
-    final current = _canvasState.pageConfig.pageHeight;
-    if (targetHeight <= current) return;
+  void _activatePageIfNeeded(int pageIndex) {
+    if (pageIndex == _activePageIndex ||
+        pageIndex < 0 ||
+        pageIndex >= _pages.length) {
+      return;
+    }
+    setState(() {
+      _activePageIndex = pageIndex;
+      _selectedFloatingImageId = null;
+    });
+  }
+
+  void _selectPage(int targetIndex) {
+    if (_pages.isEmpty) return;
+    final clamped = targetIndex.clamp(0, _pages.length - 1);
+    if (clamped == _activePageIndex) return;
+    setState(() {
+      _activePageIndex = clamped;
+      _selectedFloatingImageId = null;
+    });
+    if (_pageLayoutMode == PageLayoutMode.single) {
+      _centerViewport(_lastViewportWidth, _lastViewportHeight, resetTop: true);
+    } else {
+      _focusPageInMultiLayout(clamped);
+    }
+  }
+
+  void _focusPageInMultiLayout(int index) {
+    if (_lastViewportWidth <= 0 || index < 0 || index >= _pages.length) return;
+    final scale = _currentScale.clamp(_minZoomScale, _maxZoomScale).toDouble();
+    final contentSize = _layoutContentSize();
+    final scaledW = contentSize.width * scale;
+    final double dx;
+    final double dy;
+    if (_pageLayoutMode == PageLayoutMode.sideBySide) {
+      final pageLeft = index * (kUnifiedPageWidth + _pageGap);
+      if (scaledW <= _lastViewportWidth) {
+        dx = (_lastViewportWidth - scaledW) / 2.0;
+      } else {
+        dx = (_lastViewportWidth - kUnifiedPageWidth * scale) / 2.0 -
+            pageLeft * scale;
+      }
+      dy = 12.0;
+    } else {
+      var pageTop = 0.0;
+      for (var i = 0; i < index; i++) {
+        pageTop += _canvasState.pageConfigAt(i).pageHeight + _pageGap;
+      }
+      dx = (_lastViewportWidth - scaledW) / 2.0;
+      dy = 12.0 - pageTop * scale;
+    }
+    final matrix = Matrix4.identity()
+      ..translateByDouble(dx, dy, 0.0, 1.0)
+      ..scaleByDouble(scale, scale, 1.0, 1.0);
+    _viewportController.value = matrix;
+  }
+
+  void _setPageLayoutMode(PageLayoutMode next) {
+    if (_pageLayoutMode == next) return;
+    setState(() => _pageLayoutMode = next);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _fitViewport(_lastViewportWidth, viewportHeight: _lastViewportHeight);
+    });
+  }
+
+  void _addNewPage() {
+    final noteId = _loadedNoteId;
+    if (noteId == null || _pages.isEmpty) return;
+    _captureAllExtraDocuments();
+    final inherited = _activePageConfig.copyWith(
+      pageHeight: kUnifiedPageMinHeight,
+    );
+    final freshDoc = Document.blank(withInitialText: true);
+    final newSheet = NotePageSheet(
+      id: _uuid.v7(),
+      inkBlockId: _uuid.v7(),
+      pageConfig: inherited,
+      documentJson: freshDoc.toJson(),
+    );
+    final runtime = _createPageRuntime(
+      noteId: noteId,
+      document: freshDoc,
+      strokes: const [],
+      isFirstPage: false,
+      inheritBrushFrom: _activeInkController,
+    );
+    final nextExtra = [..._canvasState.extraPages, newSheet];
+    final nextIdx = _pages.length;
+    setState(() {
+      _canvasState =
+          _canvasState.copyWith(extraPages: List.unmodifiable(nextExtra));
+      _pages.add(runtime);
+      _activePageIndex = nextIdx;
+      _selectedFloatingImageId = null;
+    });
+    _triggerCanvasSave();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_pageLayoutMode == PageLayoutMode.single) {
+        _centerViewport(_lastViewportWidth, _lastViewportHeight, resetTop: true);
+      } else {
+        _focusPageInMultiLayout(nextIdx);
+      }
+    });
+  }
+
+  void _duplicateCurrentPage() {
+    final noteId = _loadedNoteId;
+    final active = _activeRuntime;
+    if (noteId == null || active == null) return;
+    _captureAllExtraDocuments();
+    final clonedDoc = Document.fromJson(active.editorState.document.toJson());
+    final clonedImages = [
+      for (final img in _activeFloatingImages) img.copyWith(id: _uuid.v7()),
+    ];
+    final clonedStrokes = [
+      for (final s in _canvasState.pageStrokesAt(_activePageIndex))
+        InkStroke(
+          InkStroke.uuid.v4(),
+          s.tool,
+          s.argb,
+          s.width,
+          s.points,
+          opacity: s.opacity,
+        ),
+    ];
+    final copySheet = NotePageSheet(
+      id: _uuid.v7(),
+      inkBlockId: _uuid.v7(),
+      pageConfig: _activePageConfig,
+      floatingImages: List.unmodifiable(clonedImages),
+      pageStrokes: List.unmodifiable(clonedStrokes),
+      documentJson: clonedDoc.toJson(),
+    );
+    final runtime = _createPageRuntime(
+      noteId: noteId,
+      document: clonedDoc,
+      strokes: clonedStrokes,
+      isFirstPage: false,
+      inheritBrushFrom: _activeInkController,
+    );
+    final insertExtraAt = _activePageIndex;
+    final nextExtra = List<NotePageSheet>.of(_canvasState.extraPages)
+      ..insert(insertExtraAt, copySheet);
+    final targetIdx = _activePageIndex + 1;
+    setState(() {
+      _canvasState =
+          _canvasState.copyWith(extraPages: List.unmodifiable(nextExtra));
+      _pages.insert(targetIdx, runtime);
+      _activePageIndex = targetIdx;
+      _selectedFloatingImageId = null;
+    });
+    _triggerCanvasSave();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_pageLayoutMode == PageLayoutMode.single) {
+        _centerViewport(_lastViewportWidth, _lastViewportHeight, resetTop: true);
+      } else {
+        _focusPageInMultiLayout(targetIdx);
+      }
+    });
+  }
+
+  Future<void> _deleteCurrentPage() async {
+    if (_canvasState.totalPages <= 1 || _pages.length <= 1) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Excluir Folha ${_activePageIndex + 1}?'),
+        content: const Text(
+          'O texto, imagens e desenhos desta folha serão removidos da nota.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Excluir folha'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    _captureAllExtraDocuments();
+    final removed = _pages[_activePageIndex];
+    setState(() {
+      if (_activePageIndex == 0) {
+        final promoted = _canvasState.extraPages.first;
+        _pages.removeAt(0);
+        _pages.first.headerHeight = 96.0;
+        _canvasState = _canvasState.copyWith(
+          pageConfig: promoted.pageConfig,
+          floatingImages: promoted.floatingImages,
+          pageStrokes: promoted.pageStrokes,
+          extraPages: List.unmodifiable(_canvasState.extraPages.sublist(1)),
+        );
+        _activePageIndex = 0;
+      } else {
+        final nextExtra = List<NotePageSheet>.of(_canvasState.extraPages)
+          ..removeAt(_activePageIndex - 1);
+        _pages.removeAt(_activePageIndex);
+        _canvasState =
+            _canvasState.copyWith(extraPages: List.unmodifiable(nextExtra));
+        _activePageIndex = math.max(0, _activePageIndex - 1);
+      }
+      _selectedFloatingImageId = null;
+    });
+    _disposePagesAfterFrame([removed]);
+    _triggerCanvasSave();
+  }
+
+  void _expandPageHeight(double targetHeight, {int? pageIndex}) {
+    final idx = pageIndex ?? _activePageIndex;
+    final cfg = _canvasState.pageConfigAt(idx);
+    if (targetHeight <= cfg.pageHeight) return;
     _onPageConfigChanged(
-      _canvasState.pageConfig.copyWith(
+      cfg.copyWith(
         pageHeight: targetHeight.clamp(kUnifiedPageMinHeight, 24000.0),
       ),
+      pageIndex: idx,
     );
   }
 
   /// Expande a altura da folha automaticamente quando o texto cresce, mantendo
   /// linhas pautadas, imagens livres e traços sempre sincronizados sem rolagem
   /// interna separada dentro do AppFlowyEditor.
-  void _ensurePageFitsDocument(EditorState editorState) {
-    final step = _canvasState.pageConfig.lineSpacing.clamp(20.0, 56.0);
+  void _ensurePageFitsDocument(int pageIndex, EditorState editorState) {
+    if (pageIndex < 0 || pageIndex >= _pages.length) return;
+    final cfg = _canvasState.pageConfigAt(pageIndex);
+    final step = cfg.lineSpacing.clamp(20.0, 56.0);
     var estimatedLines = 0;
     for (final node in editorState.document.root.children) {
       final text = node.delta?.toPlainText() ?? '';
@@ -341,9 +714,9 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
         estimatedLines += math.max(1, (text.length / 66).ceil());
       }
     }
-    final needed = _headerHeight + estimatedLines * step + 280.0;
-    if (needed > _canvasState.pageConfig.pageHeight) {
-      _expandPageHeight(needed + 320.0);
+    final needed = _pages[pageIndex].headerHeight + estimatedLines * step + 280.0;
+    if (needed > cfg.pageHeight) {
+      _expandPageHeight(needed + 320.0, pageIndex: pageIndex);
     }
   }
 
@@ -351,7 +724,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   double _visibleTopY() {
     final ty = _viewportController.value.getTranslation().y;
     final scale = math.max(0.25, _currentScale);
-    return ((-ty / scale) + 140).clamp(120.0, _canvasState.pageConfig.pageHeight - 240);
+    return ((-ty / scale) + 140).clamp(120.0, _activePageConfig.pageHeight - 240);
   }
 
   Future<void> _insertFloatingImage(
@@ -366,9 +739,10 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
         : 4 / 3;
     const targetW = 340.0;
     final targetH = (targetW / aspect).clamp(96.0, 480.0);
-    final cascade = (_canvasState.floatingImages.length % 5) * 26.0;
-    final maxZ = _canvasState.floatingImages
-        .fold<int>(0, (m, item) => math.max(m, item.zIndex));
+    final currentImages = _activeFloatingImages;
+    final cascade = (currentImages.length % 5) * 26.0;
+    final maxZ =
+        currentImages.fold<int>(0, (m, item) => math.max(m, item.zIndex));
 
     final item = FloatingImageItem(
       id: _uuid.v7(),
@@ -383,16 +757,14 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       caption: caption,
     );
 
-    final nextList = [..._canvasState.floatingImages, item];
+    final nextList = [...currentImages, item];
+    _onFloatingImagesChanged(nextList);
     setState(() {
-      _canvasState = _canvasState.copyWith(floatingImages: nextList);
       _selectedFloatingImageId = item.id;
       if (_mode == CanvasEditorMode.draw) _mode = CanvasEditorMode.objects;
     });
-    if (item.y + item.height + 120 > _canvasState.pageConfig.pageHeight) {
+    if (item.y + item.height + 120 > _activePageConfig.pageHeight) {
       _expandPageHeight(item.y + item.height + 260);
-    } else {
-      _triggerCanvasSave();
     }
   }
 
@@ -436,6 +808,30 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     });
   }
 
+  /// Tamanho lógico total ocupado pelas folhas no modo de exibição atual.
+  Size _layoutContentSize() {
+    final count = math.max(1, _canvasState.totalPages);
+    if (_pageLayoutMode == PageLayoutMode.single || count == 1) {
+      return Size(kUnifiedPageWidth, _activePageConfig.pageHeight);
+    }
+    if (_pageLayoutMode == PageLayoutMode.sideBySide) {
+      var maxH = kUnifiedPageMinHeight;
+      for (var i = 0; i < count; i++) {
+        maxH = math.max(maxH, _canvasState.pageConfigAt(i).pageHeight);
+      }
+      return Size(
+        count * kUnifiedPageWidth + (count - 1) * _pageGap,
+        maxH,
+      );
+    }
+    var totalH = 0.0;
+    for (var i = 0; i < count; i++) {
+      totalH += _canvasState.pageConfigAt(i).pageHeight;
+      if (i > 0) totalH += _pageGap;
+    }
+    return Size(kUnifiedPageWidth, totalH);
+  }
+
   void _fitViewport(
     double viewportWidth, {
     double? viewportHeight,
@@ -444,13 +840,14 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     if (viewportWidth <= 0) return;
     final vh = viewportHeight ?? _lastViewportHeight;
     final padding = viewportWidth < 600 ? 12.0 : 32.0;
-    final fitScale = ((viewportWidth - padding) / kUnifiedPageWidth)
+    final contentSize = _layoutContentSize();
+    final fitScale = ((viewportWidth - padding) / contentSize.width)
         .clamp(_minZoomScale, 1.0);
     final scale = forceOneToOne ? 1.0 : fitScale;
     _centerViewport(viewportWidth, vh, targetScale: scale, resetTop: true);
   }
 
-  /// Centraliza a folha na janela mantendo o zoom atual (ou aplicando
+  /// Centraliza as folhas na janela mantendo o zoom atual (ou aplicando
   /// [targetScale] quando informado).
   void _centerViewport(
     double viewportWidth,
@@ -462,8 +859,9 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final scale = (targetScale ?? _currentScale)
         .clamp(_minZoomScale, _maxZoomScale)
         .toDouble();
-    final scaledW = kUnifiedPageWidth * scale;
-    final scaledH = _canvasState.pageConfig.pageHeight * scale;
+    final contentSize = _layoutContentSize();
+    final scaledW = contentSize.width * scale;
+    final scaledH = contentSize.height * scale;
     final dx = (viewportWidth - scaledW) / 2.0;
     final currentTy = _viewportController.value.getTranslation().y;
     final double dy;
@@ -498,8 +896,9 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
         .clamp(_minZoomScale, _maxZoomScale)
         .toDouble();
     final currentTx = _viewportController.value.getTranslation();
-    final scaledW = kUnifiedPageWidth * nextScale;
-    final scaledH = _canvasState.pageConfig.pageHeight * nextScale;
+    final contentSize = _layoutContentSize();
+    final scaledW = contentSize.width * nextScale;
+    final scaledH = contentSize.height * nextScale;
 
     final double nextX;
     if (scaledW <= viewportWidth) {
@@ -549,8 +948,9 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final m = _viewportController.value.clone();
     final t = m.getTranslation();
     final scale = m.getMaxScaleOnAxis();
-    final scaledH = _canvasState.pageConfig.pageHeight * scale;
-    final scaledW = kUnifiedPageWidth * scale;
+    final contentSize = _layoutContentSize();
+    final scaledH = contentSize.height * scale;
+    final scaledW = contentSize.width * scale;
     final shift = HardwareKeyboard.instance.isShiftPressed;
     final dxDelta = shift ? event.scrollDelta.dy : event.scrollDelta.dx;
     final dyDelta = shift ? 0.0 : event.scrollDelta.dy;
@@ -573,15 +973,16 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   void _nudgeSelectedImage(double dx, double dy) {
     final id = _selectedFloatingImageId;
     if (id == null) return;
-    final idx = _canvasState.floatingImages.indexWhere((i) => i.id == id);
+    final current = _activeFloatingImages;
+    final idx = current.indexWhere((i) => i.id == id);
     if (idx < 0) return;
-    final item = _canvasState.floatingImages[idx];
+    final item = current[idx];
     if (item.locked) return;
     final updated = item.copyWith(
       x: (item.x + dx).clamp(0.0, kUnifiedPageWidth - 48.0).toDouble(),
       y: (item.y + dy).clamp(0.0, 23000.0).toDouble(),
     );
-    final next = List<FloatingImageItem>.of(_canvasState.floatingImages);
+    final next = List<FloatingImageItem>.of(current);
     next[idx] = updated;
     _onFloatingImagesChanged(next);
   }
@@ -589,20 +990,22 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   void _rotateSelectedImageBy(double deltaRadians) {
     final id = _selectedFloatingImageId;
     if (id == null) return;
-    final idx = _canvasState.floatingImages.indexWhere((i) => i.id == id);
+    final current = _activeFloatingImages;
+    final idx = current.indexWhere((i) => i.id == id);
     if (idx < 0) return;
-    final item = _canvasState.floatingImages[idx];
+    final item = current[idx];
     if (item.locked) return;
     final updated = item.copyWith(rotation: item.rotation + deltaRadians);
-    final next = List<FloatingImageItem>.of(_canvasState.floatingImages);
+    final next = List<FloatingImageItem>.of(current);
     next[idx] = updated;
     _onFloatingImagesChanged(next);
   }
 
   void _handleEscape() {
     if (_mode == CanvasEditorMode.draw) {
-      if (_inkController.selectedIds.isNotEmpty) {
-        _inkController.setSelectedIds(const {});
+      final ink = _activeInkController;
+      if (ink != null && ink.selectedIds.isNotEmpty) {
+        ink.setSelectedIds(const {});
       } else {
         _setMode(CanvasEditorMode.text);
       }
@@ -698,32 +1101,345 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   Future<void> _openPaperSheet() async {
     await showPaperSettingsSheet(
       context,
-      current: _canvasState.pageConfig,
+      current: _activePageConfig,
       onChanged: _onPageConfigChanged,
       onAddPageSpace: () =>
-          _expandPageHeight(_canvasState.pageConfig.pageHeight + 480),
+          _expandPageHeight(_activePageConfig.pageHeight + 480),
     );
   }
 
   void _deleteActiveSelection() {
+    final ink = _activeInkController;
     if (_mode == CanvasEditorMode.draw &&
-        _inkController.selectedIds.isNotEmpty) {
-      _inkController.deleteSelection();
+        ink != null &&
+        ink.selectedIds.isNotEmpty) {
+      ink.deleteSelection();
       return;
     }
     if (_selectedFloatingImageId != null) {
       final id = _selectedFloatingImageId!;
       _selectedFloatingImageId = null;
       _onFloatingImagesChanged(
-        _canvasState.floatingImages.where((i) => i.id != id).toList(),
+        _activeFloatingImages.where((i) => i.id != id).toList(),
       );
     }
+  }
+
+  Widget _buildSheetForPage({
+    required BuildContext context,
+    required int pageIndex,
+    required NoteEntity? note,
+    required NoteImages images,
+    required double fontSize,
+    required bool isCompact,
+  }) {
+    final theme = Theme.of(context);
+    final runtime = _pages[pageIndex];
+    final editorState = runtime.editorState;
+    final pageConfig = _canvasState.pageConfigAt(pageIndex);
+    final floatingImages = _canvasState.floatingImagesAt(pageIndex);
+    final isDarkPaper = pageConfig.isDarkBackground(theme.colorScheme.surface);
+    final pageTheme = isDarkPaper ? AppTheme.dark() : AppTheme.light();
+    final pageHeight = pageConfig.pageHeight;
+    final horizontalPad = pageConfig.paper == DrawingPaperStyle.lined &&
+            pageConfig.showMarginLine
+        ? 82.0
+        : 40.0;
+    final lineMetrics = PaperLineMetrics.compute(
+      config: pageConfig,
+      requestedFontSize: fontSize,
+      headerHeight: runtime.headerHeight,
+    );
+    final media = EditorMediaActions(
+      context,
+      editorState,
+      images,
+      onInsertFloatingImage: _insertFloatingImage,
+    );
+    final mediaBuilder = MediaBlockBuilder(
+      editorState,
+      images,
+      onDetachImageToCanvas: _detachLegacyImageNode,
+    );
+    final showActiveRing =
+        _pageLayoutMode != PageLayoutMode.single && _pages.length > 1;
+    final isActive = pageIndex == _activePageIndex;
+
+    return Listener(
+      key: ValueKey('sheet-page-$pageIndex'),
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _activatePageIfNeeded(pageIndex),
+      child: Container(
+        width: kUnifiedPageWidth,
+        height: pageHeight,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: showActiveRing && isActive
+              ? Border.all(
+                  color: theme.colorScheme.primary.withValues(alpha: 0.75),
+                  width: 2.0,
+                )
+              : null,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: theme.brightness == Brightness.dark ? 0.42 : 0.14,
+              ),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Camada 1: Folha de papel realista + cor de fundo personalizável
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: PaperBackgroundPainter(
+                  config: pageConfig,
+                  themeSurface: theme.colorScheme.surface,
+                  firstLineY: lineMetrics.firstRuledLineY,
+                ),
+              ),
+            ),
+            // Camada 2: Título/Cabeçalho da folha + Editor de Texto Rico
+            Theme(
+              data: pageTheme,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {
+                  _activatePageIfNeeded(pageIndex);
+                  if (_selectedFloatingImageId != null) {
+                    setState(() => _selectedFloatingImageId = null);
+                  }
+                },
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _MeasureHeight(
+                      onHeight: (h) {
+                        if ((runtime.headerHeight - h).abs() > 0.5 && mounted) {
+                          setState(() => runtime.headerHeight = h);
+                        }
+                      },
+                      child: pageIndex == 0
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    horizontalPad,
+                                    20,
+                                    32,
+                                    4,
+                                  ),
+                                  child: TextField(
+                                    controller: _titleController,
+                                    focusNode: _titleFocusNode,
+                                    readOnly: _mode != CanvasEditorMode.text,
+                                    style: pageTheme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: pageConfig.resolveForeground(
+                                        theme.colorScheme.surface,
+                                      ),
+                                    ),
+                                    maxLines: 2,
+                                    minLines: 1,
+                                    decoration: InputDecoration(
+                                      hintText: 'Título da nota',
+                                      hintStyle: TextStyle(
+                                        color:
+                                            pageConfig.resolveMutedForeground(
+                                          theme.colorScheme.surface,
+                                        ),
+                                      ),
+                                      filled: false,
+                                      border: InputBorder.none,
+                                      contentPadding: EdgeInsets.zero,
+                                    ),
+                                    onChanged: _scheduleSaveTitle,
+                                  ),
+                                ),
+                                if (note != null)
+                                  Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      horizontalPad,
+                                      4,
+                                      32,
+                                      4,
+                                    ),
+                                    child: Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: [
+                                        ...note.tags.map((tag) {
+                                          return InputChip(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            avatar: CircleAvatar(
+                                              backgroundColor:
+                                                  SubjectPalette.parseHex(
+                                                tag.colorHex,
+                                              ),
+                                              radius: 4,
+                                            ),
+                                            label: Text('#${tag.name}'),
+                                            onDeleted: () => unawaited(
+                                              _removeTag(note, tag.id),
+                                            ),
+                                          );
+                                        }),
+                                        ActionChip(
+                                          visualDensity: VisualDensity.compact,
+                                          avatar: const Icon(
+                                            LucideIcons.tag,
+                                            size: 13,
+                                          ),
+                                          label: const Text('+ Tag'),
+                                          onPressed: () => showTagPickerDialog(
+                                            context,
+                                            noteId: note.id,
+                                            initialSelectedIds: note.tags
+                                                .map((t) => t.id)
+                                                .toSet(),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                const SizedBox(height: 6),
+                              ],
+                            )
+                          : Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                horizontalPad,
+                                16,
+                                32,
+                                8,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _titleController.text.trim().isEmpty
+                                          ? 'Folha ${pageIndex + 1}'
+                                          : '${_titleController.text.trim()} · Folha ${pageIndex + 1}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: pageTheme.textTheme.labelMedium
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color:
+                                            pageConfig.resolveMutedForeground(
+                                          theme.colorScheme.surface,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${pageIndex + 1} / ${_canvasState.totalPages}',
+                                    style: pageTheme.textTheme.labelSmall
+                                        ?.copyWith(
+                                      color: pageConfig.resolveMutedForeground(
+                                        theme.colorScheme.surface,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                    ),
+                    SizedBox(height: lineMetrics.editorTopPadding),
+                    Expanded(
+                      child: IgnorePointer(
+                        ignoring: _mode != CanvasEditorMode.text,
+                        child: AppFlowyEditor(
+                          key: ValueKey(
+                            'editor-${widget.noteId}-p$pageIndex-$isDarkPaper-'
+                            '${pageConfig.paper.key}-'
+                            '${pageConfig.lineSpacing.round()}-'
+                            '${fontSize.round()}',
+                          ),
+                          editorState: editorState,
+                          editable: _mode == CanvasEditorMode.text,
+                          footer: const SizedBox(height: 80),
+                          editorStyle: _buildEditorStyle(
+                            pageTheme,
+                            pageConfig,
+                            theme.colorScheme.surface,
+                            isCompact,
+                            lineMetrics,
+                            horizontalPad,
+                          ),
+                          blockComponentBuilders: _buildBlockComponentBuilders(
+                            mediaBuilder,
+                            editorState,
+                            lineMetrics,
+                          ),
+                          characterShortcutEvents: studyEditorCharacterShortcuts,
+                          commandShortcutEvents:
+                              studyEditorCommandShortcuts(media.shortcuts),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // Camada 3: Imagens livres arrastáveis
+            FloatingImageLayer(
+              images: images,
+              items: floatingImages,
+              mode: _mode,
+              pageWidth: kUnifiedPageWidth,
+              pageHeight: pageHeight,
+              selectedId: isActive ? _selectedFloatingImageId : null,
+              onSelect: (id) {
+                setState(() {
+                  _activePageIndex = pageIndex;
+                  _selectedFloatingImageId = id;
+                });
+              },
+              onChanged: (next) =>
+                  _onFloatingImagesChanged(next, pageIndex: pageIndex),
+              onRequestHeight: (h) =>
+                  _expandPageHeight(h, pageIndex: pageIndex),
+            ),
+            // Camada 4: Tinta livre cobrindo 100% da folha
+            PageInkLayer(
+              controller: runtime.inkController,
+              mode: _mode,
+              pageWidth: kUnifiedPageWidth,
+              pageHeight: pageHeight,
+              isDarkBackground: isDarkPaper,
+              onRequestHeight: (h) =>
+                  _expandPageHeight(h, pageIndex: pageIndex),
+              onQuickShapeMessage: (msg) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      duration: const Duration(milliseconds: 1100),
+                      content: Text(msg),
+                    ),
+                  );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_loadError != null || _editorState == null) {
+    if (_loadError != null || _editorState == null || _activeInkController == null) {
       return EmptyState(
         icon: LucideIcons.fileWarning,
         title: 'Não foi possível abrir a nota',
@@ -751,6 +1467,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
 
     final note = noteAsync.valueOrNull;
     final editorState = _editorState!;
+    final inkController = _activeInkController!;
     final images = NoteImages(ref.read(databaseProvider));
     final media = EditorMediaActions(
       context,
@@ -758,14 +1475,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       images,
       onInsertFloatingImage: _insertFloatingImage,
     );
-    final mediaBuilder = MediaBlockBuilder(
-      editorState,
-      images,
-      onDetachImageToCanvas: _detachLegacyImageNode,
-    );
-    final pageConfig = _canvasState.pageConfig;
-    final isDarkPaper = pageConfig.isDarkBackground(theme.colorScheme.surface);
-    final pageTheme = isDarkPaper ? AppTheme.dark() : AppTheme.light();
+    final pageConfig = _activePageConfig;
     final pageHeight = pageConfig.pageHeight;
     final pageBounds = Size(kUnifiedPageWidth, pageHeight);
 
@@ -775,7 +1485,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       onInsertDrawing: () => media.insert(Node(type: drawingNodeType)),
     );
     final inkToolbar = InkFloatingToolbar(
-      controller: _inkController,
+      controller: inkController,
       isCompact: isCompact,
       pageBounds: pageBounds,
       onOpenPaperSettings: _openPaperSheet,
@@ -793,17 +1503,6 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       CanvasEditorMode.draw => inkToolbar,
       CanvasEditorMode.objects => objectsToolbar,
     };
-
-    final horizontalPad = pageConfig.paper == DrawingPaperStyle.lined &&
-            pageConfig.showMarginLine
-        ? 82.0
-        : 40.0;
-
-    final lineMetrics = PaperLineMetrics.compute(
-      config: pageConfig,
-      requestedFontSize: fontSize,
-      headerHeight: _headerHeight,
-    );
 
     void zoomInShortcut() => _zoomBy(1.15, _lastViewportWidth, _lastViewportHeight);
     void zoomOutShortcut() => _zoomBy(0.87, _lastViewportWidth, _lastViewportHeight);
@@ -858,52 +1557,71 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
             unawaited(showEditorShortcutsDialog(context)),
         const SingleActivator(LogicalKeyboardKey.slash, meta: true): () =>
             unawaited(showEditorShortcutsDialog(context)),
+        const SingleActivator(LogicalKeyboardKey.semicolon, control: true):
+            () => unawaited(showEditorShortcutsDialog(context)),
+        const SingleActivator(LogicalKeyboardKey.semicolon, meta: true): () =>
+            unawaited(showEditorShortcutsDialog(context)),
+        // Navegação e criação de folhas dentro da nota
+        const SingleActivator(
+          LogicalKeyboardKey.keyN,
+          control: true,
+          alt: true,
+        ): _addNewPage,
+        const SingleActivator(
+          LogicalKeyboardKey.keyN,
+          meta: true,
+          alt: true,
+        ): _addNewPage,
+        const SingleActivator(LogicalKeyboardKey.pageUp, alt: true): () =>
+            _selectPage(_activePageIndex - 1),
+        const SingleActivator(LogicalKeyboardKey.pageDown, alt: true): () =>
+            _selectPage(_activePageIndex + 1),
         // Atalhos dedicados do modo Caneta / Desenho
         if (_mode == CanvasEditorMode.draw) ...{
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
-              _inkController.undo,
+              inkController.undo,
           const SingleActivator(LogicalKeyboardKey.keyZ, meta: true):
-              _inkController.undo,
+              inkController.undo,
           const SingleActivator(LogicalKeyboardKey.keyY, control: true):
-              _inkController.redo,
+              inkController.redo,
           const SingleActivator(
             LogicalKeyboardKey.keyZ,
             control: true,
             shift: true,
-          ): _inkController.redo,
+          ): inkController.redo,
           const SingleActivator(
             LogicalKeyboardKey.keyZ,
             meta: true,
             shift: true,
-          ): _inkController.redo,
+          ): inkController.redo,
           const SingleActivator(LogicalKeyboardKey.keyP): () =>
-              _inkController.setTool(PageInkTool.pen),
+              inkController.setTool(PageInkTool.pen),
           const SingleActivator(LogicalKeyboardKey.keyT): () =>
-              _inkController.setTool(PageInkTool.fountain),
+              inkController.setTool(PageInkTool.fountain),
           const SingleActivator(LogicalKeyboardKey.keyL): () =>
-              _inkController.setTool(PageInkTool.pencil),
+              inkController.setTool(PageInkTool.pencil),
           const SingleActivator(LogicalKeyboardKey.keyM): () =>
-              _inkController.setTool(PageInkTool.marker),
+              inkController.setTool(PageInkTool.marker),
           const SingleActivator(LogicalKeyboardKey.keyG): () =>
-              _inkController.setTool(PageInkTool.fill),
+              inkController.setTool(PageInkTool.fill),
           const SingleActivator(LogicalKeyboardKey.keyE): () =>
-              _inkController.setTool(
-                _inkController.tool == PageInkTool.eraserStroke
+              inkController.setTool(
+                inkController.tool == PageInkTool.eraserStroke
                     ? PageInkTool.eraserPrecision
                     : PageInkTool.eraserStroke,
               ),
           const SingleActivator(LogicalKeyboardKey.keyS): () =>
-              _inkController.setTool(PageInkTool.select),
+              inkController.setTool(PageInkTool.select),
           const SingleActivator(LogicalKeyboardKey.keyR): () =>
-              _inkController.setTool(PageInkTool.ruler),
+              inkController.setTool(PageInkTool.ruler),
           const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
-              _inkController.setWidth(_inkController.width - 1.5),
+              inkController.setWidth(inkController.width - 1.5),
           const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
-              _inkController.setWidth(_inkController.width + 1.5),
+              inkController.setWidth(inkController.width + 1.5),
           const SingleActivator(LogicalKeyboardKey.keyD, control: true): () =>
-              _inkController.duplicateSelection(pageBounds),
+              inkController.duplicateSelection(pageBounds),
           const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () =>
-              _inkController.duplicateSelection(pageBounds),
+              inkController.duplicateSelection(pageBounds),
         },
         // Atalhos dedicados do modo Mover imagens
         if (_mode == CanvasEditorMode.objects) ...{
@@ -957,6 +1675,10 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
             onShowShortcuts: () => unawaited(showEditorShortcutsDialog(context)),
             onBack: () async {
               await _flushPendingSaves();
+              if (widget.onBack != null) {
+                widget.onBack!();
+                return;
+              }
               if (context.mounted && _saveStatus == SaveStatus.saved) {
                 await Navigator.of(context).maybePop();
               }
@@ -1031,232 +1753,53 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                     _lastViewportWidth = vw;
                   }
 
-                  final sheet = Container(
-                    width: kUnifiedPageWidth,
-                    height: pageHeight,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: theme.brightness == Brightness.dark
-                                ? 0.42
-                                : 0.14,
-                          ),
-                          blurRadius: 18,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Stack(
-                      fit: StackFit.expand,
+                  final Widget pagesContent;
+                  if (_pageLayoutMode == PageLayoutMode.single ||
+                      _pages.length == 1) {
+                    pagesContent = _buildSheetForPage(
+                      context: context,
+                      pageIndex: _activePageIndex,
+                      note: note,
+                      images: images,
+                      fontSize: fontSize,
+                      isCompact: isCompact,
+                    );
+                  } else if (_pageLayoutMode == PageLayoutMode.sideBySide) {
+                    pagesContent = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Camada 1: Folha de papel realista + cor de fundo personalizável
-                        RepaintBoundary(
-                          child: CustomPaint(
-                            painter: PaperBackgroundPainter(
-                              config: pageConfig,
-                              themeSurface: theme.colorScheme.surface,
-                              firstLineY: lineMetrics.firstRuledLineY,
-                            ),
+                        for (var i = 0; i < _pages.length; i++) ...[
+                          if (i > 0) const SizedBox(width: _pageGap),
+                          _buildSheetForPage(
+                            context: context,
+                            pageIndex: i,
+                            note: note,
+                            images: images,
+                            fontSize: fontSize,
+                            isCompact: isCompact,
                           ),
-                        ),
-                        // Camada 2: Título, Tags e Editor de Texto Rico com contraste automático
-                        Theme(
-                          data: pageTheme,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            onTap: () {
-                              if (_selectedFloatingImageId != null) {
-                                setState(
-                                  () => _selectedFloatingImageId = null,
-                                );
-                              }
-                            },
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _MeasureHeight(
-                                  onHeight: (h) {
-                                    if ((_headerHeight - h).abs() > 0.5 &&
-                                        mounted) {
-                                      setState(() => _headerHeight = h);
-                                    }
-                                  },
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Padding(
-                                        padding: EdgeInsets.fromLTRB(
-                                          horizontalPad,
-                                          20,
-                                          32,
-                                          4,
-                                        ),
-                                        child: TextField(
-                                          controller: _titleController,
-                                          focusNode: _titleFocusNode,
-                                          readOnly:
-                                              _mode != CanvasEditorMode.text,
-                                          style: pageTheme
-                                              .textTheme.headlineSmall
-                                              ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                            color: pageConfig.resolveForeground(
-                                              theme.colorScheme.surface,
-                                            ),
-                                          ),
-                                          maxLines: 2,
-                                          minLines: 1,
-                                          decoration: InputDecoration(
-                                            hintText: 'Título da nota',
-                                            hintStyle: TextStyle(
-                                              color: pageConfig
-                                                  .resolveMutedForeground(
-                                                theme.colorScheme.surface,
-                                              ),
-                                            ),
-                                            filled: false,
-                                            border: InputBorder.none,
-                                            contentPadding: EdgeInsets.zero,
-                                          ),
-                                          onChanged: _scheduleSaveTitle,
-                                        ),
-                                      ),
-                                      if (note != null)
-                                        Padding(
-                                          padding: EdgeInsets.fromLTRB(
-                                            horizontalPad,
-                                            4,
-                                            32,
-                                            4,
-                                          ),
-                                          child: Wrap(
-                                            spacing: 6,
-                                            runSpacing: 6,
-                                            children: [
-                                              ...note.tags.map((tag) {
-                                                return InputChip(
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  avatar: CircleAvatar(
-                                                    backgroundColor:
-                                                        SubjectPalette.parseHex(
-                                                      tag.colorHex,
-                                                    ),
-                                                    radius: 4,
-                                                  ),
-                                                  label: Text('#${tag.name}'),
-                                                  onDeleted: () => unawaited(
-                                                    _removeTag(note, tag.id),
-                                                  ),
-                                                );
-                                              }),
-                                              ActionChip(
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                avatar: const Icon(
-                                                  LucideIcons.tag,
-                                                  size: 13,
-                                                ),
-                                                label: const Text('+ Tag'),
-                                                onPressed: () =>
-                                                    showTagPickerDialog(
-                                                  context,
-                                                  noteId: note.id,
-                                                  initialSelectedIds: note.tags
-                                                      .map((t) => t.id)
-                                                      .toSet(),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      const SizedBox(height: 6),
-                                    ],
-                                  ),
-                                ),
-                                SizedBox(height: lineMetrics.editorTopPadding),
-                                Expanded(
-                                  child: IgnorePointer(
-                                    ignoring: _mode != CanvasEditorMode.text,
-                                    child: AppFlowyEditor(
-                                      key: ValueKey(
-                                        'editor-${widget.noteId}-$isDarkPaper-'
-                                        '${pageConfig.paper.key}-'
-                                        '${pageConfig.lineSpacing.round()}-'
-                                        '${fontSize.round()}',
-                                      ),
-                                      editorState: editorState,
-                                      editable: _mode == CanvasEditorMode.text,
-                                      footer: const SizedBox(height: 80),
-                                      editorStyle: _buildEditorStyle(
-                                        pageTheme,
-                                        pageConfig,
-                                        theme.colorScheme.surface,
-                                        isCompact,
-                                        lineMetrics,
-                                        horizontalPad,
-                                      ),
-                                      blockComponentBuilders:
-                                          _buildBlockComponentBuilders(
-                                        mediaBuilder,
-                                        editorState,
-                                        lineMetrics,
-                                      ),
-                                      characterShortcutEvents:
-                                          studyEditorCharacterShortcuts,
-                                      commandShortcutEvents:
-                                          studyEditorCommandShortcuts(
-                                        media.shortcuts,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        // Camada 3: Imagens livres arrastáveis (estilo Photoshop / GoodNotes)
-                        FloatingImageLayer(
-                          images: images,
-                          items: _canvasState.floatingImages,
-                          mode: _mode,
-                          pageWidth: kUnifiedPageWidth,
-                          pageHeight: pageHeight,
-                          selectedId: _selectedFloatingImageId,
-                          onSelect: (id) => setState(
-                            () => _selectedFloatingImageId = id,
-                          ),
-                          onChanged: _onFloatingImagesChanged,
-                          onRequestHeight: _expandPageHeight,
-                        ),
-                        // Camada 4: Tinta livre cobrindo 100% da folha (estilo Procreate/Krita)
-                        PageInkLayer(
-                          controller: _inkController,
-                          mode: _mode,
-                          pageWidth: kUnifiedPageWidth,
-                          pageHeight: pageHeight,
-                          isDarkBackground: isDarkPaper,
-                          onRequestHeight: _expandPageHeight,
-                          onQuickShapeMessage: (msg) {
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                SnackBar(
-                                  duration: const Duration(milliseconds: 1100),
-                                  content: Text(msg),
-                                ),
-                              );
-                          },
-                        ),
+                        ],
                       ],
-                    ),
-                  );
+                    );
+                  } else {
+                    pagesContent = Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < _pages.length; i++) ...[
+                          if (i > 0) const SizedBox(height: _pageGap),
+                          _buildSheetForPage(
+                            context: context,
+                            pageIndex: i,
+                            note: note,
+                            images: images,
+                            fontSize: fontSize,
+                            isCompact: isCompact,
+                          ),
+                        ],
+                      ],
+                    );
+                  }
 
                   return media.dropArea(
                     Stack(
@@ -1267,11 +1810,11 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                           minScale: _minZoomScale,
                           maxScale: _maxZoomScale,
                           boundaryMargin: EdgeInsets.symmetric(
-                            horizontal: math.max(vw, 900.0),
-                            vertical: math.max(vh, 700.0),
+                            horizontal: math.max(vw, 1400.0),
+                            vertical: math.max(vh, 1000.0),
                           ),
                           panEnabled: _mode != CanvasEditorMode.draw ||
-                              !_inkController.drawWithFinger,
+                              !inkController.drawWithFinger,
                           scaleEnabled: true,
                           child: Listener(
                             behavior: HitTestBehavior.translucent,
@@ -1286,8 +1829,32 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                             },
                             child: Padding(
                               padding: const EdgeInsets.only(bottom: 80),
-                              child: sheet,
+                              child: pagesContent,
                             ),
+                          ),
+                        ),
+                        // Controle de folhas da nota (Folha 1/N + Layout + Nova folha)
+                        Positioned(
+                          left: 12,
+                          bottom: 12,
+                          child: _PageSwitcherPill(
+                            currentIndex: _activePageIndex,
+                            totalPages: _canvasState.totalPages,
+                            layoutMode: _pageLayoutMode,
+                            isCompact: isCompact,
+                            onLayoutChanged: _setPageLayoutMode,
+                            onPrevious: _activePageIndex > 0
+                                ? () => _selectPage(_activePageIndex - 1)
+                                : null,
+                            onNext: _activePageIndex <
+                                    _canvasState.totalPages - 1
+                                ? () => _selectPage(_activePageIndex + 1)
+                                : null,
+                            onAddPage: _addNewPage,
+                            onDuplicatePage: _duplicateCurrentPage,
+                            onDeletePage: _canvasState.totalPages > 1
+                                ? () => unawaited(_deleteCurrentPage())
+                                : null,
                           ),
                         ),
                         // Controles de zoom + centralização (Mobile e Desktop, todos os modos)
@@ -1530,6 +2097,207 @@ class _ObjectsModeBar extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _PageMenuAction {
+  layoutSingle,
+  layoutVertical,
+  layoutSideBySide,
+  duplicate,
+  delete,
+}
+
+class _PageSwitcherPill extends StatelessWidget {
+  const _PageSwitcherPill({
+    required this.currentIndex,
+    required this.totalPages,
+    required this.layoutMode,
+    required this.isCompact,
+    required this.onLayoutChanged,
+    required this.onPrevious,
+    required this.onNext,
+    required this.onAddPage,
+    required this.onDuplicatePage,
+    required this.onDeletePage,
+  });
+
+  final int currentIndex;
+  final int totalPages;
+  final PageLayoutMode layoutMode;
+  final bool isCompact;
+  final ValueChanged<PageLayoutMode> onLayoutChanged;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
+  final VoidCallback onAddPage;
+  final VoidCallback onDuplicatePage;
+  final VoidCallback? onDeletePage;
+
+  IconData _iconForLayout(PageLayoutMode m) => switch (m) {
+        PageLayoutMode.single => LucideIcons.square,
+        PageLayoutMode.vertical => LucideIcons.rows2,
+        PageLayoutMode.sideBySide => LucideIcons.columns2,
+      };
+
+  PageLayoutMode _nextLayout(PageLayoutMode m) => switch (m) {
+        PageLayoutMode.single => PageLayoutMode.vertical,
+        PageLayoutMode.vertical => PageLayoutMode.sideBySide,
+        PageLayoutMode.sideBySide => PageLayoutMode.single,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      elevation: 3,
+      borderRadius: BorderRadius.circular(20),
+      color: scheme.surface.withValues(alpha: 0.94),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (totalPages > 1)
+            IconButton(
+              tooltip: 'Folha anterior (Alt+PageUp)',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+              padding: EdgeInsets.zero,
+              icon: const Icon(LucideIcons.chevronLeft, size: 15),
+              onPressed: onPrevious,
+            ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: totalPages > 1 ? 4 : 10),
+            child: Text(
+              isCompact
+                  ? '${currentIndex + 1}/$totalPages'
+                  : 'Folha ${currentIndex + 1} / $totalPages',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (totalPages > 1)
+            IconButton(
+              tooltip: 'Próxima folha (Alt+PageDown)',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+              padding: EdgeInsets.zero,
+              icon: const Icon(LucideIcons.chevronRight, size: 15),
+              onPressed: onNext,
+            ),
+          if (totalPages > 1) ...[
+            SizedBox(
+              height: 18,
+              child: VerticalDivider(width: 4, color: scheme.outlineVariant),
+            ),
+            if (isCompact)
+              IconButton(
+                tooltip: 'Exibição: ${layoutMode.label}',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  _iconForLayout(layoutMode),
+                  size: 15,
+                  color: layoutMode == PageLayoutMode.single
+                      ? scheme.onSurface
+                      : scheme.primary,
+                ),
+                onPressed: () => onLayoutChanged(_nextLayout(layoutMode)),
+              )
+            else
+              for (final mode in PageLayoutMode.values)
+                IconButton(
+                  tooltip: 'Ver folhas: ${mode.label}',
+                  visualDensity: VisualDensity.compact,
+                  constraints:
+                      const BoxConstraints(minWidth: 30, minHeight: 34),
+                  padding: EdgeInsets.zero,
+                  isSelected: layoutMode == mode,
+                  style: layoutMode == mode
+                      ? IconButton.styleFrom(
+                          backgroundColor: scheme.primaryContainer,
+                          foregroundColor: scheme.onPrimaryContainer,
+                        )
+                      : null,
+                  icon: Icon(_iconForLayout(mode), size: 14),
+                  onPressed: () => onLayoutChanged(mode),
+                ),
+          ],
+          SizedBox(
+            height: 18,
+            child: VerticalDivider(width: 4, color: scheme.outlineVariant),
+          ),
+          if (isCompact)
+            IconButton(
+              tooltip: 'Adicionar nova folha (Ctrl+Alt+N)',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
+              padding: EdgeInsets.zero,
+              icon: const Icon(LucideIcons.filePlus, size: 15),
+              onPressed: onAddPage,
+            )
+          else
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 34),
+              ),
+              onPressed: onAddPage,
+              icon: const Icon(LucideIcons.filePlus, size: 14),
+              label: const Text('Nova folha'),
+            ),
+          PopupMenuButton<_PageMenuAction>(
+            tooltip: 'Opções da folha',
+            padding: EdgeInsets.zero,
+            icon: const Icon(LucideIcons.ellipsisVertical, size: 15),
+            constraints: const BoxConstraints(minWidth: 200),
+            onSelected: (action) {
+              switch (action) {
+                case _PageMenuAction.layoutSingle:
+                  onLayoutChanged(PageLayoutMode.single);
+                case _PageMenuAction.layoutVertical:
+                  onLayoutChanged(PageLayoutMode.vertical);
+                case _PageMenuAction.layoutSideBySide:
+                  onLayoutChanged(PageLayoutMode.sideBySide);
+                case _PageMenuAction.duplicate:
+                  onDuplicatePage();
+                case _PageMenuAction.delete:
+                  onDeletePage?.call();
+              }
+            },
+            itemBuilder: (_) => [
+              CheckedPopupMenuItem(
+                value: _PageMenuAction.layoutSingle,
+                checked: layoutMode == PageLayoutMode.single,
+                child: const Text('Folhas individuais'),
+              ),
+              CheckedPopupMenuItem(
+                value: _PageMenuAction.layoutVertical,
+                checked: layoutMode == PageLayoutMode.vertical,
+                child: const Text('Folhas uma embaixo da outra'),
+              ),
+              CheckedPopupMenuItem(
+                value: _PageMenuAction.layoutSideBySide,
+                checked: layoutMode == PageLayoutMode.sideBySide,
+                child: const Text('Folhas lado a lado'),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: _PageMenuAction.duplicate,
+                child: Text('Duplicar esta folha'),
+              ),
+              PopupMenuItem(
+                value: _PageMenuAction.delete,
+                enabled: onDeletePage != null,
+                child: const Text('Excluir esta folha'),
+              ),
+            ],
           ),
         ],
       ),

@@ -29,50 +29,143 @@ abstract final class DocumentMapper {
 
   static bool isCanvasMetaType(String type) =>
       type == pageConfigBlockType ||
+      type == pageSheetBlockType ||
       type == canvasImageBlockType ||
       type == pageInkBlockType;
 
-  /// Extrai a configuração de papel, as imagens livres e a camada de tinta
-  /// unificada a partir das linhas carregadas de `note_blocks`.
+  /// Extrai a configuração de papel, as imagens livres, a camada de tinta e
+  /// eventuais folhas adicionais (`page_sheet`) a partir de `note_blocks`.
   static NoteCanvasDocumentState extractCanvasState(List<NoteBlockRow> rows) {
     String? configId;
     var pageConfig = const NotePageConfig();
     String? inkId;
-    final strokes = <InkStroke>[];
-    final images = <FloatingImageItem>[];
+    final strokesByPage = <int, List<InkStroke>>{};
+    final inkIdByPage = <int, String>{};
+    final imagesByPage = <int, List<FloatingImageItem>>{};
+    final sheetMeta = <int, ({String id, NotePageConfig config, Map<String, dynamic>? docJson})>{};
 
     for (final row in rows) {
       if (row.type == pageConfigBlockType) {
         configId = row.id;
         pageConfig = NotePageConfig.fromJson(_safeDecodeMap(row.contentJson));
-      } else if (row.type == canvasImageBlockType) {
-        final item = FloatingImageItem.fromBlock(
-          row.id,
-          _safeDecodeMap(row.contentJson),
-        );
-        if (item != null) images.add(item);
-      } else if (row.type == pageInkBlockType) {
-        inkId = row.id;
+      } else if (row.type == pageSheetBlockType) {
         final decoded = _safeDecodeMap(row.contentJson);
+        final pageIdx = (decoded['pageIndex'] as num?)?.toInt() ?? (sheetMeta.length + 1);
+        final rawCfg = decoded['pageConfig'];
+        final cfg = rawCfg is Map<String, dynamic>
+            ? NotePageConfig.fromJson(rawCfg)
+            : pageConfig;
+        final rawDoc = decoded['document'];
+        sheetMeta[pageIdx] = (
+          id: row.id,
+          config: cfg,
+          docJson: rawDoc is Map<String, dynamic> ? rawDoc : null,
+        );
+      } else if (row.type == canvasImageBlockType) {
+        final decoded = _safeDecodeMap(row.contentJson);
+        final pageIdx = (decoded['pageIndex'] as num?)?.toInt() ?? 0;
+        final item = FloatingImageItem.fromBlock(row.id, decoded);
+        if (item != null) {
+          imagesByPage.putIfAbsent(pageIdx, () => []).add(item);
+        }
+      } else if (row.type == pageInkBlockType) {
+        final decoded = _safeDecodeMap(row.contentJson);
+        final pageIdx = (decoded['pageIndex'] as num?)?.toInt() ?? 0;
+        if (pageIdx == 0) {
+          inkId = row.id;
+        } else {
+          inkIdByPage[pageIdx] = row.id;
+        }
+        final list = strokesByPage.putIfAbsent(pageIdx, () => []);
         for (final raw in decoded['ink'] as List? ?? const []) {
           if (raw is Map) {
             try {
-              strokes.add(InkStroke.read(raw));
+              list.add(InkStroke.read(raw));
             } catch (_) {}
           }
         }
       }
     }
 
-    images.sort((a, b) => a.zIndex.compareTo(b.zIndex));
+    final page0Images = imagesByPage[0] ?? <FloatingImageItem>[]
+      ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+
+    final sortedExtraIndices = sheetMeta.keys.toList()..sort();
+    final extraPages = <NotePageSheet>[];
+    for (final idx in sortedExtraIndices) {
+      final meta = sheetMeta[idx]!;
+      final imgs = imagesByPage[idx] ?? <FloatingImageItem>[]
+        ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+      extraPages.add(
+        NotePageSheet(
+          id: meta.id,
+          inkBlockId: inkIdByPage[idx] ?? _uuid.v7(),
+          pageConfig: meta.config,
+          floatingImages: List.unmodifiable(imgs),
+          pageStrokes: List.unmodifiable(strokesByPage[idx] ?? const []),
+          documentJson: meta.docJson,
+        ),
+      );
+    }
 
     return NoteCanvasDocumentState(
       configBlockId: configId ?? _uuid.v7(),
       inkBlockId: inkId ?? _uuid.v7(),
       pageConfig: pageConfig,
-      floatingImages: List.unmodifiable(images),
-      pageStrokes: List.unmodifiable(strokes),
+      floatingImages: List.unmodifiable(page0Images),
+      pageStrokes: List.unmodifiable(strokesByPage[0] ?? const []),
+      extraPages: List.unmodifiable(extraPages),
     );
+  }
+
+  /// Reconstrói um [Document] a partir do JSON armazenado em uma folha extra.
+  static Document documentFromSheetJson(Map<String, dynamic>? docJson) {
+    if (docJson == null) return Document.blank(withInitialText: true);
+    try {
+      final doc = Document.fromJson(docJson);
+      if (doc.root.children.isEmpty) {
+        return Document.blank(withInitialText: true);
+      }
+      return doc;
+    } catch (_) {
+      return Document.blank(withInitialText: true);
+    }
+  }
+
+  /// Extrai texto puro de um [Document] serializado em JSON (para busca FTS5 e exportação).
+  static String extractPlainTextFromDocumentJson(Map<String, dynamic>? docJson) {
+    if (docJson == null) return '';
+    final buffer = <String>[];
+    void visit(Object? node) {
+      if (node is! Map) return;
+      final data = node['data'];
+      if (data is Map) {
+        final code = data['code'];
+        if (code is String && code.trim().isNotEmpty) {
+          buffer.add(code.trim());
+        }
+        final delta = data['delta'];
+        if (delta is List) {
+          final line = StringBuffer();
+          for (final op in delta) {
+            if (op is Map && op['insert'] is String) {
+              line.write(op['insert']);
+            }
+          }
+          final trimmed = line.toString().trim();
+          if (trimmed.isNotEmpty) buffer.add(trimmed);
+        }
+      }
+      final children = node['children'];
+      if (children is List) {
+        for (final child in children) {
+          visit(child);
+        }
+      }
+    }
+
+    visit(docJson['document'] ?? docJson);
+    return buffer.join('\n');
   }
 
   /// Reconstrói um [Document] editável (blocos de fluxo) a partir das linhas do SQLite.
@@ -176,7 +269,7 @@ abstract final class DocumentMapper {
         ),
       );
 
-      // 2. Imagens livres sobre a folha (mantém mediaId para deduplicação, backup e sync)
+      // 2. Imagens livres sobre a Folha 1 (mantém mediaId para deduplicação, backup e sync)
       for (var i = 0; i < canvas.floatingImages.length; i++) {
         final img = canvas.floatingImages[i];
         final searchable =
@@ -187,13 +280,13 @@ abstract final class DocumentMapper {
             mediaId: img.mediaId,
             type: canvasImageBlockType,
             orderKey: '~01_img_${i.toString().padLeft(4, '0')}',
-            contentJson: jsonEncode(img.toJson()),
+            contentJson: jsonEncode({...img.toJson(), 'pageIndex': 0}),
             plainText: searchable,
           ),
         );
       }
 
-      // 3. Camada de tinta unificada (traços gravados em `drawing_strokes`)
+      // 3. Camada de tinta unificada da Folha 1 (traços gravados em `drawing_strokes`)
       if (canvas.pageStrokes.isNotEmpty) {
         blocks.add(
           NoteBlockWriteModel(
@@ -201,6 +294,7 @@ abstract final class DocumentMapper {
             type: pageInkBlockType,
             orderKey: '~02_page_ink',
             contentJson: jsonEncode({
+              'pageIndex': 0,
               'canvasWidth': kUnifiedPageWidth,
               'canvasHeight': canvas.pageConfig.pageHeight,
               'strokeCount': canvas.pageStrokes.length,
@@ -209,6 +303,64 @@ abstract final class DocumentMapper {
             strokes: [for (final s in canvas.pageStrokes) s.attributes],
           ),
         );
+      }
+
+      // 4. Folhas adicionais (Folha 2, Folha 3, ...) com seu próprio texto,
+      // configuração de papel, imagens livres e traços.
+      for (var p = 0; p < canvas.extraPages.length; p++) {
+        final pageIndex = p + 1;
+        final sheet = canvas.extraPages[p];
+        final pageKey = pageIndex.toString().padLeft(4, '0');
+        final sheetText = extractPlainTextFromDocumentJson(sheet.documentJson);
+        if (sheetText.isNotEmpty && previewParts.length < 4) {
+          previewParts.add(sheetText.split('\n').first);
+        }
+        blocks.add(
+          NoteBlockWriteModel(
+            id: sheet.id,
+            type: pageSheetBlockType,
+            orderKey: '~10_s${pageKey}_00_sheet',
+            contentJson: jsonEncode({
+              'pageIndex': pageIndex,
+              'pageConfig': sheet.pageConfig.toJson(),
+              if (sheet.documentJson != null) 'document': sheet.documentJson,
+            }),
+            plainText: sheetText,
+          ),
+        );
+        for (var i = 0; i < sheet.floatingImages.length; i++) {
+          final img = sheet.floatingImages[i];
+          final searchable =
+              img.caption.isEmpty ? img.name : '${img.name} ${img.caption}';
+          blocks.add(
+            NoteBlockWriteModel(
+              id: img.id,
+              mediaId: img.mediaId,
+              type: canvasImageBlockType,
+              orderKey:
+                  '~10_s${pageKey}_01_img_${i.toString().padLeft(4, '0')}',
+              contentJson: jsonEncode({...img.toJson(), 'pageIndex': pageIndex}),
+              plainText: searchable,
+            ),
+          );
+        }
+        if (sheet.pageStrokes.isNotEmpty) {
+          blocks.add(
+            NoteBlockWriteModel(
+              id: sheet.inkBlockId,
+              type: pageInkBlockType,
+              orderKey: '~10_s${pageKey}_02_ink',
+              contentJson: jsonEncode({
+                'pageIndex': pageIndex,
+                'canvasWidth': kUnifiedPageWidth,
+                'canvasHeight': sheet.pageConfig.pageHeight,
+                'strokeCount': sheet.pageStrokes.length,
+              }),
+              plainText: '',
+              strokes: [for (final s in sheet.pageStrokes) s.attributes],
+            ),
+          );
+        }
       }
     }
 
