@@ -152,7 +152,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Atalhos do editor'));
       await tester.pumpAndSettle();
-      expect(find.text('Atalhos do editor'), findsOneWidget);
+      expect(find.textContaining('Todos os atalhos'), findsOneWidget);
       expect(find.text('Ctrl/Cmd + B / I / U'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
@@ -308,7 +308,7 @@ void main() {
       expect(find.text('Limpar filtros'), findsWidgets);
 
       // Limpar filtros restaura os resultados.
-      await tester.tap(find.text('Limpar filtros').last);
+      await tester.tap(find.text('Limpar filtros').first);
       await tester.pumpAndSettle();
       expect(find.text('Revolução Industrial'), findsOneWidget);
 

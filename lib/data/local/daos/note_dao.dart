@@ -611,10 +611,21 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
     });
   }
 
-  /// Exclui definitivamente uma nota da lixeira (cascade em blocos/traços/tags).
+  /// Exclui definitivamente uma nota da lixeira (incluindo blocos, traços, tags e refs).
   Future<void> permanentlyDeleteNote(String noteId) async {
     await transaction(() async {
       await db.removeNoteFromFts(noteId);
+      await (delete(db.noteMediaRefsTable)
+            ..where((t) => t.noteId.equals(noteId)))
+          .go();
+      await (delete(noteTagsTable)..where((t) => t.noteId.equals(noteId))).go();
+      await customStatement(
+        'DELETE FROM drawing_strokes WHERE block_id IN '
+        '(SELECT id FROM note_blocks WHERE note_id = ?)',
+        [noteId],
+      );
+      await (delete(noteBlocksTable)..where((t) => t.noteId.equals(noteId)))
+          .go();
       await (delete(notesTable)..where((t) => t.id.equals(noteId))).go();
       await db.purgeOrphanMediaMetadata();
     });
@@ -628,6 +639,18 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
           .get();
       for (final note in trashedNotes) {
         await db.removeNoteFromFts(note.id);
+        await (delete(db.noteMediaRefsTable)
+              ..where((t) => t.noteId.equals(note.id)))
+            .go();
+        await (delete(noteTagsTable)..where((t) => t.noteId.equals(note.id)))
+            .go();
+        await customStatement(
+          'DELETE FROM drawing_strokes WHERE block_id IN '
+          '(SELECT id FROM note_blocks WHERE note_id = ?)',
+          [note.id],
+        );
+        await (delete(noteBlocksTable)..where((t) => t.noteId.equals(note.id)))
+            .go();
       }
       await (delete(notesTable)..where((t) => t.deletedAt.isNotNull())).go();
       await (delete(subjectsTable)..where((t) => t.deletedAt.isNotNull())).go();

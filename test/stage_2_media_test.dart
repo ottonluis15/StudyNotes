@@ -182,7 +182,9 @@ void main() {
     });
 
     testWidgets('imagem redimensiona por alça, alinha, edita legenda e reposiciona', (tester) async {
-      final mediaId = await images.import(pngBytes, 'grafico.png');
+      final mediaId = (await tester.runAsync(
+        () => images.import(pngBytes, 'grafico.png'),
+      ))!;
       final imageNode = Node(
         type: 'study_image',
         attributes: {
@@ -219,6 +221,9 @@ void main() {
             ),
           ),
         ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
       await tester.pumpAndSettle();
 

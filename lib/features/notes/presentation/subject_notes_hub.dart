@@ -275,23 +275,29 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
       children: [
         // Barra superior estilo galeria (nome à esquerda + pílula de ações + botão +)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          padding: EdgeInsets.fromLTRB(
+            isCompact ? 12 : 16,
+            12,
+            isCompact ? 12 : 16,
+            6,
+          ),
           child: Row(
             children: [
               if (widget.leading != null) ...[
                 widget.leading!,
-                const SizedBox(width: 4),
+                const SizedBox(width: 2),
               ],
               if (widget.onBackToHome != null) ...[
                 IconButton(
                   tooltip: 'Voltar para Início (Matérias)',
+                  visualDensity: VisualDensity.compact,
                   icon: const Icon(LucideIcons.arrowLeft, size: 19),
                   onPressed: widget.onBackToHome,
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 2),
               ],
               Container(
-                padding: const EdgeInsets.all(7),
+                padding: EdgeInsets.all(isCompact ? 6 : 7),
                 decoration: BoxDecoration(
                   color: subjectColor.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
@@ -299,70 +305,81 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                 child: Icon(
                   SubjectPalette.iconFor(widget.subject.iconKey),
                   color: subjectColor,
-                  size: 18,
+                  size: isCompact ? 16 : 18,
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: isCompact ? 8 : 10),
               Expanded(
                 child: Text(
                   widget.subject.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: (isCompact
+                          ? theme.textTheme.titleMedium
+                          : theme.textTheme.titleLarge)
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: isCompact ? 6 : 8),
               // Pílula de ações rápidas (Selecionar · Capa · Foto) igual à referência
-              Container(
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: theme.colorScheme.outlineVariant
-                        .withValues(alpha: 0.5),
-                  ),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _HubPillAction(
-                      label: _selecting ? 'Concluir' : 'Selecionar',
-                      active: _selecting,
-                      onTap: () => setState(() {
-                        _selecting = !_selecting;
-                        if (!_selecting) _selectedIds.clear();
-                      }),
+              Flexible(
+                flex: 0,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest
+                        .withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: theme.colorScheme.outlineVariant
+                          .withValues(alpha: 0.5),
                     ),
-                    if (!isCompact)
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isCompact ? 2 : 4,
+                    vertical: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       _HubPillAction(
-                        label: 'Capa',
-                        onTap: () => unawaited(
-                          showSubjectCoverPickerSheet(
-                            context,
-                            ref,
-                            widget.subject,
+                        label: _selecting ? 'Concluir' : 'Selecionar',
+                        active: _selecting,
+                        compact: isCompact,
+                        onTap: () => setState(() {
+                          _selecting = !_selecting;
+                          if (!_selecting) _selectedIds.clear();
+                        }),
+                      ),
+                      if (!isCompact)
+                        _HubPillAction(
+                          label: 'Capa',
+                          onTap: () => unawaited(
+                            showSubjectCoverPickerSheet(
+                              context,
+                              ref,
+                              widget.subject,
+                            ),
                           ),
                         ),
+                      _HubPillAction(
+                        label: 'Foto',
+                        compact: isCompact,
+                        onTap: () => unawaited(_importPhotoAsNote()),
                       ),
-                    _HubPillAction(
-                      label: 'Foto',
-                      onTap: () => unawaited(_importPhotoAsNote()),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: isCompact ? 6 : 8),
               Material(
                 color: theme.colorScheme.primary,
                 shape: const CircleBorder(),
                 child: IconButton(
                   tooltip: 'Nova nota (Ctrl+N)',
+                  visualDensity:
+                      isCompact ? VisualDensity.compact : VisualDensity.standard,
                   color: theme.colorScheme.onPrimary,
-                  icon: const Icon(LucideIcons.plus, size: 20),
+                  icon: Icon(LucideIcons.plus, size: isCompact ? 18 : 20),
                   onPressed: widget.onCreateNote,
                 ),
               ),
@@ -705,11 +722,13 @@ class _HubPillAction extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.active = false,
+    this.compact = false,
   });
 
   final String label;
   final VoidCallback onTap;
   final bool active;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -721,10 +740,14 @@ class _HubPillAction extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 8 : 11,
+            vertical: compact ? 5 : 6,
+          ),
           child: Text(
             label,
             style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  fontSize: compact ? 11.5 : null,
                   fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                   color: active
                       ? scheme.onPrimaryContainer

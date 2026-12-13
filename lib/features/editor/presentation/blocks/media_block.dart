@@ -135,21 +135,20 @@ class _MediaBlockState extends State<_MediaBlock> {
   }
 
   Future<void> _editCaption() async {
-    final ctrl = TextEditingController(
-      text: node.attributes['caption'] as String? ?? '',
-    );
+    var captionText = node.attributes['caption'] as String? ?? '';
     final updated = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Legenda da imagem'),
-        content: TextField(
-          controller: ctrl,
+        content: TextFormField(
+          initialValue: captionText,
           autofocus: true,
           maxLines: 2,
           decoration: const InputDecoration(
             hintText: 'Descreva o diagrama, fórmula ou figura...',
           ),
-          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          onChanged: (v) => captionText = v,
+          onFieldSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
         ),
         actions: [
           TextButton(
@@ -157,13 +156,12 @@ class _MediaBlockState extends State<_MediaBlock> {
             child: const Text('Cancelar'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            onPressed: () => Navigator.of(ctx).pop(captionText.trim()),
             child: const Text('Salvar'),
           ),
         ],
       ),
     );
-    ctrl.dispose();
     if (updated == null) return;
     await widget.editor.apply(
       widget.editor.transaction..updateNode(node, {'caption': updated}),
@@ -226,14 +224,12 @@ class _MediaBlockState extends State<_MediaBlock> {
   }
 
   Future<void> _showBookmarkDialog({VideoBookmark? existing, int? index}) async {
-    final timeCtrl = TextEditingController(
-      text: existing != null
-          ? existing.formattedTime
-          : (_activeSeconds != null && _activeSeconds! > 0
-              ? VideoLink.formatTimestamp(_activeSeconds!)
-              : ''),
-    );
-    final labelCtrl = TextEditingController(text: existing?.label ?? '');
+    var timeText = existing != null
+        ? existing.formattedTime
+        : (_activeSeconds != null && _activeSeconds! > 0
+            ? VideoLink.formatTimestamp(_activeSeconds!)
+            : '');
+    var labelText = existing?.label ?? '';
     String? error;
 
     final saved = await showDialog<VideoBookmark>(
@@ -241,14 +237,14 @@ class _MediaBlockState extends State<_MediaBlock> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
           void submit() {
-            final secs = VideoLink.parseTimestamp(timeCtrl.text);
+            final secs = VideoLink.parseTimestamp(timeText);
             if (secs == null) {
               refresh(
                 () => error = 'Use um tempo válido (ex.: 01:30, 1:05:10 ou 90).',
               );
               return;
             }
-            final label = labelCtrl.text.trim();
+            final label = labelText.trim();
             Navigator.of(ctx).pop(
               VideoBookmark(
                 seconds: secs,
@@ -263,35 +259,39 @@ class _MediaBlockState extends State<_MediaBlock> {
             title: Text(
               existing == null ? 'Marcar timestamp' : 'Editar marcação',
             ),
-            content: SizedBox(
-              width: 360,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: timeCtrl,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: 'Tempo',
-                      hintText: 'Ex.: 01:30, 1:05:20 ou 90',
-                      prefixIcon: const Icon(LucideIcons.clock, size: 16),
-                      errorText: error,
+            content: SingleChildScrollView(
+              child: SizedBox(
+                width: 360,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      initialValue: timeText,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        labelText: 'Tempo',
+                        hintText: 'Ex.: 01:30, 1:05:20 ou 90',
+                        prefixIcon: const Icon(LucideIcons.clock, size: 16),
+                        errorText: error,
+                      ),
+                      onChanged: (v) {
+                        timeText = v;
+                        if (error != null) refresh(() => error = null);
+                      },
+                      onFieldSubmitted: (_) => submit(),
                     ),
-                    onChanged: (_) {
-                      if (error != null) refresh(() => error = null);
-                    },
-                    onSubmitted: (_) => submit(),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: labelCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Anotação (opcional)',
-                      hintText: 'Ex.: Demonstração da fórmula',
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      initialValue: labelText,
+                      decoration: const InputDecoration(
+                        labelText: 'Anotação (opcional)',
+                        hintText: 'Ex.: Demonstração da fórmula',
+                      ),
+                      onChanged: (v) => labelText = v,
+                      onFieldSubmitted: (_) => submit(),
                     ),
-                    onSubmitted: (_) => submit(),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             actions: [
@@ -305,8 +305,6 @@ class _MediaBlockState extends State<_MediaBlock> {
         },
       ),
     );
-    timeCtrl.dispose();
-    labelCtrl.dispose();
     if (saved == null) return;
 
     final current = VideoBookmark.listFromJson(node.attributes['bookmarks']);

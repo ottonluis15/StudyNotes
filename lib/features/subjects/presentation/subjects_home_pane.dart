@@ -122,25 +122,34 @@ class _SubjectsHomePaneState extends ConsumerState<SubjectsHomePane> {
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
           child: Row(
             children: [
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(
-                    value: false,
-                    label: Text('Ativas'),
-                    icon: Icon(LucideIcons.folderOpen, size: 15),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(
+                          value: false,
+                          label: Text('Ativas'),
+                          icon: Icon(LucideIcons.folderOpen, size: 15),
+                        ),
+                        ButtonSegment(
+                          value: true,
+                          label: Text('Arquivadas'),
+                          icon: Icon(LucideIcons.archive, size: 15),
+                        ),
+                      ],
+                      selected: {_showArchived},
+                      onSelectionChanged: (v) =>
+                          setState(() => _showArchived = v.first),
+                    ),
                   ),
-                  ButtonSegment(
-                    value: true,
-                    label: Text('Arquivadas'),
-                    icon: Icon(LucideIcons.archive, size: 15),
-                  ),
-                ],
-                selected: {_showArchived},
-                onSelectionChanged: (v) =>
-                    setState(() => _showArchived = v.first),
+                ),
               ),
               if (!widget.showHeader) ...[
-                const Spacer(),
+                const SizedBox(width: 4),
                 IconButton(
                   tooltip: _gridMode ? 'Ver em lista' : 'Ver em grade',
                   icon: Icon(

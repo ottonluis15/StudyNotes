@@ -330,12 +330,17 @@ class InkFloatingToolbar extends StatelessWidget {
         listenable: controller,
         builder: (ctx, _) {
           final theme = Theme.of(ctx);
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                 Text(
                   'Pincéis e ferramentas',
                   style: theme.textTheme.titleMedium
@@ -442,7 +447,9 @@ class InkFloatingToolbar extends StatelessWidget {
                 ),
               ],
             ),
-          );
+          ),
+        ),
+      );
         },
       ),
     );
@@ -494,12 +501,16 @@ Future<void> showPaperSettingsSheet(
         }
 
         return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 Text(
                   'Papel e cor de fundo da folha',
                   style: theme.textTheme.titleMedium
@@ -607,7 +618,8 @@ Future<void> showPaperSettingsSheet(
               ],
             ),
           ),
-        );
+        ),
+      );
       },
     ),
   );

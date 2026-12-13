@@ -81,114 +81,122 @@ class _SubjectsSidebarState extends ConsumerState<SubjectsSidebar> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: widget.onOpenSearch,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest
-                        .withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        LucideIcons.search,
-                        size: 15,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Buscar e tags...',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        'Ctrl+K',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 10,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            _NavTile(
-              icon: LucideIcons.house,
-              label: 'Início (Matérias)',
-              selected: section == WorkspaceSection.home,
-              onTap: () => _selectSection(WorkspaceSection.home, null),
-            ),
-            _NavTile(
-              icon: LucideIcons.files,
-              label: 'Todas as notas',
-              selected: section == WorkspaceSection.allNotes,
-              onTap: () => _selectSection(WorkspaceSection.allNotes, null),
-            ),
-            _NavTile(
-              icon: LucideIcons.pin,
-              label: 'Fixadas',
-              selected: section == WorkspaceSection.pinned,
-              onTap: () => _selectSection(WorkspaceSection.pinned, null),
-            ),
-            _NavTile(
-              icon: LucideIcons.circleHelp,
-              label: 'Tutorial',
-              selected: section == WorkspaceSection.tutorial,
-              onTap: () => _selectSection(WorkspaceSection.tutorial, null),
-            ),
-            _NavTile(
-              icon: LucideIcons.trash2,
-              label: 'Lixeira',
-              badgeCount: trashCount,
-              selected: section == WorkspaceSection.trash,
-              onTap: () => _selectSection(WorkspaceSection.trash, null),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Divider(),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 10, 4),
-              child: Row(
-                children: [
-                  Text(
-                    'MATÉRIAS',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      letterSpacing: 0.8,
-                      fontWeight: FontWeight.w700,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: 'Nova matéria',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(LucideIcons.plus, size: 17),
-                    onPressed: () async {
-                      final created = await showSubjectFormDialog(context);
-                      if (created != null && mounted) {
-                        _selectSection(WorkspaceSection.subject, created.id);
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 16),
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: widget.onOpenSearch,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest
+                              .withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              LucideIcons.search,
+                              size: 15,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Buscar e tags...',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              'Ctrl+K',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  _NavTile(
+                    icon: LucideIcons.house,
+                    label: 'Início (Matérias)',
+                    selected: section == WorkspaceSection.home,
+                    onTap: () => _selectSection(WorkspaceSection.home, null),
+                  ),
+                  _NavTile(
+                    icon: LucideIcons.files,
+                    label: 'Todas as notas',
+                    selected: section == WorkspaceSection.allNotes,
+                    onTap: () => _selectSection(WorkspaceSection.allNotes, null),
+                  ),
+                  _NavTile(
+                    icon: LucideIcons.pin,
+                    label: 'Fixadas',
+                    selected: section == WorkspaceSection.pinned,
+                    onTap: () => _selectSection(WorkspaceSection.pinned, null),
+                  ),
+                  _NavTile(
+                    icon: LucideIcons.circleHelp,
+                    label: 'Tutorial',
+                    selected: section == WorkspaceSection.tutorial,
+                    onTap: () => _selectSection(WorkspaceSection.tutorial, null),
+                  ),
+                  _NavTile(
+                    icon: LucideIcons.trash2,
+                    label: 'Lixeira',
+                    badgeCount: trashCount,
+                    selected: section == WorkspaceSection.trash,
+                    onTap: () => _selectSection(WorkspaceSection.trash, null),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Divider(),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 10, 4),
+                    child: Row(
+                      children: [
+                        Text(
+                          'MATÉRIAS',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            letterSpacing: 0.8,
+                            fontWeight: FontWeight.w700,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'Nova matéria',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(LucideIcons.plus, size: 17),
+                          onPressed: () async {
+                            final created = await showSubjectFormDialog(context);
+                            if (created != null && mounted) {
+                              _selectSection(
+                                WorkspaceSection.subject,
+                                created.id,
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                   activeAsync.when(
                     data: (subjects) {
                       if (subjects.isEmpty) {

@@ -178,7 +178,7 @@ void main() {
       // Abre a central visual da matéria clicando nela.
       await tester.tap(find.text('Química').last);
       await tester.pumpAndSettle();
-      expect(find.text('Estequiometria'), findsOneWidget);
+      expect(find.text('Estequiometria'), findsWidgets);
 
       // Move nota para lixeira via repositório e abre a seção Lixeira na sidebar.
       final notes = await db.noteDao.watchNotes(subjectId: sub.id).first;
@@ -234,6 +234,7 @@ void main() {
       var retried = false;
       await tester.pumpWidget(
         ProviderScope(
+          key: UniqueKey(),
           overrides: [databaseProvider.overrideWithValue(db)],
           child: MaterialApp(
             theme: AppTheme.light(),
@@ -261,6 +262,7 @@ void main() {
       tester.view.physicalSize = const Size(320, 640);
       await tester.pumpWidget(
         ProviderScope(
+          key: UniqueKey(),
           overrides: [databaseProvider.overrideWithValue(db)],
           child: MaterialApp(
             theme: AppTheme.light(),

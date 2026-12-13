@@ -8,6 +8,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:study_notes/app/di/providers.dart';
 import 'package:study_notes/data/local/daos/note_dao.dart';
 import 'package:study_notes/data/local/database.dart';
@@ -212,6 +213,7 @@ class _FakeCloudGateway implements RemoteSyncGateway {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => initializeDateFormatting('pt_BR'));
 
   final pngBytes = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOQd1gFRAwQCgAa3gQl/EwwKwAAAABJRU5ErkJggg==',
@@ -628,6 +630,9 @@ void main() {
 
       expect(find.text('aluno@teste.com'), findsOneWidget);
       expect(find.text('Sincronizado'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 200));
     });
   });
 }

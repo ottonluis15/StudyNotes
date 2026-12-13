@@ -146,6 +146,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   bool _loading = true;
   bool _exporting = false;
   bool _closing = false;
+  bool _deactivating = false;
   String? _loadError;
   String? _loadedNoteId;
 
@@ -162,7 +163,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   }
 
   void _refreshSaveStatus() {
-    if (!_closing && mounted) setState(() {});
+    if (!_closing && !_deactivating && mounted) setState(() {});
   }
 
   @override
@@ -205,6 +206,21 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _disposePagesNow(toDispose);
     });
+  }
+
+  @override
+  void activate() {
+    _deactivating = false;
+    super.activate();
+  }
+
+  @override
+  void deactivate() {
+    // Dispara o flush antes que um novo NoteEditorPane (ao redimensionar entre
+    // CompactWorkspace e AdaptiveWorkspaceShell) execute initState -> _loadNote.
+    _deactivating = true;
+    unawaited(_flushPendingSaves());
+    super.deactivate();
   }
 
   @override
@@ -2349,6 +2365,7 @@ class _ZoomPill extends StatelessWidget {
             onPressed: (scale - 1.0).abs() < 0.05 ? onFit : onReset100,
             child: Text(
               '${(scale * 100).round()}%',
+              key: const ValueKey('zoom-percent-label'),
               style: theme.textTheme.labelSmall
                   ?.copyWith(fontWeight: FontWeight.w600),
             ),
@@ -2449,145 +2466,164 @@ class _EditorHeaderBar extends StatelessWidget {
       height: 50,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       color: theme.colorScheme.surface,
-      child: Row(
-        children: [
-          if (showBackButton)
-            IconButton(
-              icon: const Icon(LucideIcons.arrowLeft, size: 19),
-              onPressed: onBack,
-            ),
-          if (!isCompact)
-            IconButton(
-              tooltip: focusMode
-                  ? 'Sair do modo foco (Ctrl+\\)'
-                  : 'Modo foco (Ctrl+\\)',
-              icon: Icon(
-                focusMode
-                    ? LucideIcons.panelLeftOpen
-                    : LucideIcons.panelLeftClose,
-                size: 18,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxW = constraints.maxWidth;
+          final showModeLabels = !isCompact && maxW >= 740;
+          final showSubjectName = !isCompact && maxW >= 680;
+          final showSaveLabel =
+              !isCompact && (maxW >= 640 || saveStatus != SaveStatus.saved);
+
+          return Row(
+            children: [
+              if (showBackButton)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(LucideIcons.arrowLeft, size: 19),
+                  onPressed: onBack,
+                ),
+              if (!isCompact)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: focusMode
+                      ? 'Sair do modo foco (Ctrl+\\)'
+                      : 'Modo foco (Ctrl+\\)',
+                  icon: Icon(
+                    focusMode
+                        ? LucideIcons.panelLeftOpen
+                        : LucideIcons.panelLeftClose,
+                    size: 18,
+                  ),
+                  onPressed: onToggleFocus,
+                ),
+              if (note != null && showSubjectName) ...[
+                CircleAvatar(radius: 4, backgroundColor: subjectColor),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    note!.subjectName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              // Seletor rápido de modo da folha unificada: Texto / Desenhar / Mover
+              _ModeChipBtn(
+                tooltip: 'Modo Texto (Alt+1)',
+                icon: LucideIcons.type,
+                label: showModeLabels ? 'Texto' : null,
+                selected: mode == CanvasEditorMode.text,
+                onTap: () => onModeChanged(CanvasEditorMode.text),
               ),
-              onPressed: onToggleFocus,
-            ),
-          if (note != null && !isCompact) ...[
-            CircleAvatar(radius: 4, backgroundColor: subjectColor),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                note!.subjectName,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelLarge
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              _ModeChipBtn(
+                tooltip: 'Modo Desenhar sobre a folha (Alt+2)',
+                icon: LucideIcons.penTool,
+                label: showModeLabels ? 'Caneta' : null,
+                selected: mode == CanvasEditorMode.draw,
+                onTap: () => onModeChanged(CanvasEditorMode.draw),
               ),
-            ),
-            const SizedBox(width: 8),
-          ],
-          // Seletor rápido de modo da folha unificada: Texto / Desenhar / Mover
-          _ModeChipBtn(
-            tooltip: 'Modo Texto (Alt+1)',
-            icon: LucideIcons.type,
-            label: isCompact ? null : 'Texto',
-            selected: mode == CanvasEditorMode.text,
-            onTap: () => onModeChanged(CanvasEditorMode.text),
-          ),
-          _ModeChipBtn(
-            tooltip: 'Modo Desenhar sobre a folha (Alt+2)',
-            icon: LucideIcons.penTool,
-            label: isCompact ? null : 'Caneta',
-            selected: mode == CanvasEditorMode.draw,
-            onTap: () => onModeChanged(CanvasEditorMode.draw),
-          ),
-          _ModeChipBtn(
-            tooltip: 'Modo Mover imagens (Alt+3)',
-            icon: LucideIcons.move,
-            label: isCompact ? null : 'Mover',
-            selected: mode == CanvasEditorMode.objects,
-            onTap: () => onModeChanged(CanvasEditorMode.objects),
-          ),
-          const Spacer(),
-          IconButton(
-            tooltip: 'Papel e cor de fundo (Ctrl+Shift+P)',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(LucideIcons.notebookText, size: 18),
-            onPressed: onOpenPaperSettings,
-          ),
-          if (saveStatus == SaveStatus.error)
-            IconButton(
-              tooltip: 'Tentar salvar novamente',
-              icon: Icon(Icons.refresh, color: color, size: 18),
-              onPressed: onRetry,
-            )
-          else
-            Tooltip(
-              message: label,
-              child: Icon(icon, size: 14, color: color),
-            ),
-          if (!isCompact) ...[
-            const SizedBox(width: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(color: color),
-            ),
-          ],
-          PopupMenuButton<String>(
-            icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
-            onSelected: (v) {
-              switch (v) {
-                case 'paper':
-                  onOpenPaperSettings();
-                case 'shortcuts':
-                  onShowShortcuts();
-                case 'tags':
-                  onManageTags?.call();
-                case 'pin':
-                  onTogglePin?.call();
-                case 'pdf':
-                  onExport?.call(ExportFormat.pdf);
-                case 'markdown':
-                  onExport?.call(ExportFormat.markdown);
-                case 'duplicate':
-                  onDuplicate?.call();
-                case 'delete':
-                  onDelete?.call();
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'paper',
-                child: Text('Papel e cor de fundo'),
+              _ModeChipBtn(
+                tooltip: 'Modo Mover imagens (Alt+3)',
+                icon: LucideIcons.move,
+                label: showModeLabels ? 'Mover' : null,
+                selected: mode == CanvasEditorMode.objects,
+                onTap: () => onModeChanged(CanvasEditorMode.objects),
               ),
-              const PopupMenuItem(
-                value: 'shortcuts',
-                child: Text('Atalhos de teclado'),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Papel e cor de fundo (Ctrl+Shift+P)',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(LucideIcons.notebookText, size: 18),
+                onPressed: onOpenPaperSettings,
               ),
-              const PopupMenuItem(value: 'tags', child: Text('Gerenciar tags')),
-              PopupMenuItem(
-                value: 'pin',
-                child: Text(note?.isPinned == true ? 'Desafixar' : 'Fixar nota'),
-              ),
-              PopupMenuItem(
-                value: 'pdf',
-                enabled: onExport != null,
-                child: const Text('Exportar PDF'),
-              ),
-              PopupMenuItem(
-                value: 'markdown',
-                enabled: onExport != null,
-                child: const Text('Exportar Markdown'),
-              ),
-              const PopupMenuItem(
-                value: 'duplicate',
-                child: Text('Duplicar nota'),
-              ),
-              const PopupMenuItem(
-                value: 'delete',
-                child: Text('Mover para lixeira'),
+              if (saveStatus == SaveStatus.error)
+                IconButton(
+                  tooltip: 'Tentar salvar novamente',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.refresh, color: color, size: 18),
+                  onPressed: onRetry,
+                )
+              else
+                Tooltip(
+                  message: label,
+                  child: Icon(icon, size: 14, color: color),
+                ),
+              if (showSaveLabel) ...[
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(color: color),
+                ),
+              ],
+              PopupMenuButton<String>(
+                icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
+                onSelected: (v) {
+                  switch (v) {
+                    case 'paper':
+                      onOpenPaperSettings();
+                    case 'shortcuts':
+                      onShowShortcuts();
+                    case 'tags':
+                      onManageTags?.call();
+                    case 'pin':
+                      onTogglePin?.call();
+                    case 'pdf':
+                      onExport?.call(ExportFormat.pdf);
+                    case 'markdown':
+                      onExport?.call(ExportFormat.markdown);
+                    case 'duplicate':
+                      onDuplicate?.call();
+                    case 'delete':
+                      onDelete?.call();
+                  }
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'paper',
+                    child: Text('Papel e cor de fundo'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'shortcuts',
+                    child: Text('Atalhos de teclado'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'tags',
+                    child: Text('Gerenciar tags'),
+                  ),
+                  PopupMenuItem(
+                    value: 'pin',
+                    child: Text(
+                      note?.isPinned == true ? 'Desafixar' : 'Fixar nota',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'pdf',
+                    enabled: onExport != null,
+                    child: const Text('Exportar PDF'),
+                  ),
+                  PopupMenuItem(
+                    value: 'markdown',
+                    enabled: onExport != null,
+                    child: const Text('Exportar Markdown'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'duplicate',
+                    child: Text('Duplicar nota'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: Text('Mover para lixeira'),
+                  ),
+                ],
               ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }

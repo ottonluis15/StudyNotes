@@ -222,12 +222,12 @@ void main() {
       await tester.tap(find.text('Matemática').last);
       await tester.pumpAndSettle();
       expect(find.byType(SubjectNotesHub), findsOneWidget);
-      expect(find.text('Derivadas'), findsOneWidget);
+      expect(find.text('Derivadas'), findsWidgets);
       expect(find.text('Selecionar'), findsOneWidget);
       expect(find.text('Foto'), findsOneWidget);
 
       // 3. Clica na nota, abre o editor e adiciona uma 2ª folha
-      await tester.tap(find.text('Derivadas'));
+      await tester.tap(find.text('Derivadas').last);
       await tester.pumpAndSettle();
       expect(find.byType(NoteEditorPane), findsOneWidget);
       expect(find.text('Folha 1 / 1'), findsOneWidget);

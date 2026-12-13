@@ -126,8 +126,12 @@ class AppDatabase extends _$AppDatabase {
     ''');
   }
 
-  /// Remove registros órfãos de `media_assets` após exclusões definitivas.
+  /// Remove registros órfãos de `note_media_refs` e `media_assets` após exclusões definitivas.
   Future<void> purgeOrphanMediaMetadata() async {
+    await customStatement('''
+      DELETE FROM note_media_refs
+      WHERE note_id NOT IN (SELECT id FROM notes)
+    ''');
     await customStatement('''
       DELETE FROM media_assets
       WHERE id NOT IN (SELECT media_id FROM note_media_refs)

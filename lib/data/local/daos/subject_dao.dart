@@ -285,7 +285,7 @@ class SubjectDao extends DatabaseAccessor<AppDatabase> with _$SubjectDaoMixin {
     });
   }
 
-  /// Remove definitivamente a matéria e seus dados dependentes (ON DELETE CASCADE).
+  /// Remove definitivamente a matéria e seus dados dependentes.
   Future<void> permanentlyDeleteSubject(String id) async {
     await transaction(() async {
       final notes = await (select(notesTable)
@@ -293,7 +293,21 @@ class SubjectDao extends DatabaseAccessor<AppDatabase> with _$SubjectDaoMixin {
           .get();
       for (final note in notes) {
         await db.removeNoteFromFts(note.id);
+        await (delete(db.noteMediaRefsTable)
+              ..where((t) => t.noteId.equals(note.id)))
+            .go();
+        await (delete(db.noteTagsTable)..where((t) => t.noteId.equals(note.id)))
+            .go();
+        await customStatement(
+          'DELETE FROM drawing_strokes WHERE block_id IN '
+          '(SELECT id FROM note_blocks WHERE note_id = ?)',
+          [note.id],
+        );
+        await (delete(db.noteBlocksTable)
+              ..where((t) => t.noteId.equals(note.id)))
+            .go();
       }
+      await (delete(notesTable)..where((t) => t.subjectId.equals(id))).go();
       await (delete(subjectsTable)..where((t) => t.id.equals(id))).go();
       await db.purgeOrphanMediaMetadata();
     });

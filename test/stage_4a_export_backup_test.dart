@@ -299,13 +299,15 @@ void main() {
     });
 
     testWidgets('BackupCard inspeciona arquivo, exibe resumo e oferece backup preventivo', (tester) async {
-      final subj = await source.subjectDao.createSubject(
-        name: 'História',
-        colorHex: '#EA580C',
-        iconKey: 'book',
-      );
-      await source.noteDao.createNote(subjectId: subj.id, title: 'Império');
-      await LocalBackup(source, srcImages).create(backupFile);
+      await tester.runAsync(() async {
+        final subj = await source.subjectDao.createSubject(
+          name: 'História',
+          colorHex: '#EA580C',
+          iconKey: 'book',
+        );
+        await source.noteDao.createNote(subjectId: subj.id, title: 'Império');
+        await LocalBackup(source, srcImages).create(backupFile);
+      });
 
       final previousPicker = FilePicker.platform;
       addTearDown(() => FilePicker.platform = previousPicker);
@@ -345,6 +347,9 @@ void main() {
         () => target.select(target.subjectsTable).get(),
       );
       expect(restored!.single.name, 'História');
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 200));
     });
   });
 }

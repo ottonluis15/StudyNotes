@@ -77,19 +77,20 @@ class _FloatingImageLayerState extends State<FloatingImageLayer> {
   }
 
   Future<void> _editCaption(FloatingImageItem item) async {
-    final ctrl = TextEditingController(text: item.caption);
+    var captionText = item.caption;
     final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Legenda da imagem'),
-        content: TextField(
-          controller: ctrl,
+        content: TextFormField(
+          initialValue: captionText,
           autofocus: true,
           maxLines: 2,
           decoration: const InputDecoration(
             hintText: 'Descreva o diagrama, esquema ou foto...',
           ),
-          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          onChanged: (v) => captionText = v,
+          onFieldSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
         ),
         actions: [
           TextButton(
@@ -97,13 +98,12 @@ class _FloatingImageLayerState extends State<FloatingImageLayer> {
             child: const Text('Cancelar'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            onPressed: () => Navigator.of(ctx).pop(captionText.trim()),
             child: const Text('Salvar'),
           ),
         ],
       ),
     );
-    ctrl.dispose();
     if (saved != null) {
       _commitItem(item.copyWith(caption: saved));
     }

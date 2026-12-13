@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_notes/app/di/providers.dart';
 import 'package:study_notes/data/local/database.dart';
+import 'package:study_notes/features/editor/application/document_mapper.dart';
 import 'package:study_notes/features/editor/presentation/note_editor_pane.dart';
 
 void main() {
@@ -55,9 +56,15 @@ void main() {
     selected.value = secondId;
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect((await db.noteDao.getBlocksForNote(firstId)).single.plainText, 'Última frase.');
+    final firstBlocks = (await db.noteDao.getBlocksForNote(firstId))
+        .where((b) => !DocumentMapper.isCanvasMetaType(b.type))
+        .toList();
+    final secondBlocks = (await db.noteDao.getBlocksForNote(secondId))
+        .where((b) => !DocumentMapper.isCanvasMetaType(b.type))
+        .toList();
+    expect(firstBlocks.single.plainText, 'Última frase.');
     expect((await db.noteDao.watchNoteById(firstId).first)!.title, 'Aula de hoje');
-    expect((await db.noteDao.getBlocksForNote(secondId)).single.plainText, isEmpty);
+    expect(secondBlocks.single.plainText, isEmpty);
     expect((await db.noteDao.watchNoteById(secondId).first)!.title, 'B');
 
     await tester.pumpWidget(const SizedBox());

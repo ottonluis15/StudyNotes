@@ -447,7 +447,9 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      final mediaId = await images.import(pngBytes, 'diagrama.png');
+      final mediaId = (await tester.runAsync(
+        () => images.import(pngBytes, 'diagrama.png'),
+      ))!;
       var items = [
         FloatingImageItem(
           id: 'rot-img-1',
@@ -482,6 +484,9 @@ void main() {
           ),
         ),
       );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
       await tester.pumpAndSettle();
 
       // 1. Arrasta a alça inferior de rotação para a direita
@@ -496,6 +501,9 @@ void main() {
       await tester.tap(find.byTooltip('Girar 90°'));
       await tester.pumpAndSettle();
       expect(items.single.rotation, closeTo(before90 + math.pi / 2, 0.01));
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
     });
 
     testWidgets('Desktop: zoom-out abaixo de 100%, centralizar tela e atalhos funcionam em todos os modos', (tester) async {
@@ -534,7 +542,10 @@ void main() {
         await tester.pump();
       }
       await tester.pumpAndSettle();
-      expect(find.text('100%'), findsNothing);
+      final zoomLabel = tester.widget<Text>(
+        find.byKey(const ValueKey('zoom-percent-label')),
+      );
+      expect(zoomLabel.data, isNot('100%'));
 
       // Centraliza a folha mantendo o zoom reduzido
       await tester.tap(find.byTooltip('Centralizar folha (Alt+C)'));
@@ -554,6 +565,9 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('unified-page-ink-input')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('Modo caderno pautado avança exatamente 1 linha por parágrafo (sem pular pautas)', (tester) async {
@@ -615,6 +629,9 @@ void main() {
       final y2 = tester.getTopLeft(richTexts.at(2)).dy;
       expect(y1 - y0, closeTo(32.0, 1.0));
       expect(y2 - y1, closeTo(32.0, 1.0));
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
     });
   });
 }
