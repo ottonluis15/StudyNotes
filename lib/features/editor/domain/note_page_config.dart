@@ -4,15 +4,31 @@ import 'package:flutter/foundation.dart' show immutable;
 
 import 'ink_stroke.dart';
 
-/// Largura lógica fixa da folha unificada (garante alinhamento idêntico entre
-/// Windows, macOS, Linux, Android e iOS independentemente do tamanho da janela).
+/// Dimensões lógicas fixas da folha unificada (garantem alinhamento idêntico
+/// entre Windows, macOS, Linux, Android e iOS independentemente da janela).
 const double kUnifiedPageWidth = 860.0;
 const double kUnifiedPageMinHeight = 1180.0;
+const double kUnifiedLandscapeWidth = 1180.0;
+const double kUnifiedLandscapeMinHeight = 860.0;
 
 const String pageConfigBlockType = 'page_config';
 const String pageSheetBlockType = 'page_sheet';
 const String canvasImageBlockType = 'canvas_image';
 const String pageInkBlockType = 'page_ink';
+
+/// Orientação da folha (Retrato / Paisagem).
+enum PageOrientation {
+  portrait('portrait', 'Retrato'),
+  landscape('landscape', 'Paisagem');
+
+  const PageOrientation(this.key, this.label);
+
+  final String key;
+  final String label;
+
+  static PageOrientation fromKey(Object? raw) =>
+      raw == 'landscape' ? landscape : portrait;
+}
 
 /// Modos de interação da folha unificada.
 enum CanvasEditorMode {
@@ -70,6 +86,7 @@ class NotePageConfig {
     this.lineSpacing = 32.0,
     this.showMarginLine = true,
     this.pageHeight = kUnifiedPageMinHeight,
+    this.orientation = PageOrientation.portrait,
   });
 
   final DrawingPaperStyle paper;
@@ -80,6 +97,15 @@ class NotePageConfig {
   final double lineSpacing;
   final bool showMarginLine;
   final double pageHeight;
+  final PageOrientation orientation;
+
+  double get pageWidth => orientation == PageOrientation.landscape
+      ? kUnifiedLandscapeWidth
+      : kUnifiedPageWidth;
+
+  double get minPageHeight => orientation == PageOrientation.landscape
+      ? kUnifiedLandscapeMinHeight
+      : kUnifiedPageMinHeight;
 
   Color resolveBackground(Color themeSurface) =>
       followTheme ? themeSurface : Color(backgroundColorArgb);
@@ -104,6 +130,7 @@ class NotePageConfig {
     double? lineSpacing,
     bool? showMarginLine,
     double? pageHeight,
+    PageOrientation? orientation,
   }) {
     return NotePageConfig(
       paper: paper ?? this.paper,
@@ -112,7 +139,22 @@ class NotePageConfig {
       lineSpacing: lineSpacing ?? this.lineSpacing,
       showMarginLine: showMarginLine ?? this.showMarginLine,
       pageHeight: pageHeight ?? this.pageHeight,
+      orientation: orientation ?? this.orientation,
     );
+  }
+
+  /// Alterna entre Retrato e Paisagem ajustando a altura padrão da folha de
+  /// forma natural (preserva alturas expandidas manualmente).
+  NotePageConfig withOrientation(PageOrientation next) {
+    if (next == orientation) return this;
+    final nextHeight = next == PageOrientation.landscape
+        ? (pageHeight <= kUnifiedPageMinHeight + 20
+            ? kUnifiedLandscapeMinHeight
+            : pageHeight.clamp(kUnifiedLandscapeMinHeight, 24000.0))
+        : (pageHeight < kUnifiedPageMinHeight
+            ? kUnifiedPageMinHeight
+            : pageHeight.clamp(kUnifiedPageMinHeight, 24000.0));
+    return copyWith(orientation: next, pageHeight: nextHeight);
   }
 
   Map<String, dynamic> toJson() => {
@@ -122,16 +164,20 @@ class NotePageConfig {
         'lineSpacing': lineSpacing,
         'showMargin': showMarginLine,
         'pageHeight': pageHeight,
+        'orientation': orientation.key,
       };
 
   static NotePageConfig fromJson(Map<String, dynamic> map) {
     final bg = (map['bgColor'] as num?)?.toInt();
     final follow = map['followTheme'] == true;
+    final orientation = PageOrientation.fromKey(map['orientation']);
+    final minH = orientation == PageOrientation.landscape
+        ? kUnifiedLandscapeMinHeight
+        : kUnifiedPageMinHeight;
     final spacing =
         ((map['lineSpacing'] as num?)?.toDouble() ?? 32.0).clamp(20.0, 56.0);
     final height =
-        ((map['pageHeight'] as num?)?.toDouble() ?? kUnifiedPageMinHeight)
-            .clamp(kUnifiedPageMinHeight, 24000.0);
+        ((map['pageHeight'] as num?)?.toDouble() ?? minH).clamp(minH, 24000.0);
     return NotePageConfig(
       paper: DrawingPaperStyle.fromKey(map['paper']),
       backgroundColorArgb: bg ?? 0xFFFFFFFF,
@@ -139,6 +185,7 @@ class NotePageConfig {
       lineSpacing: spacing,
       showMarginLine: map['showMargin'] != false,
       pageHeight: height,
+      orientation: orientation,
     );
   }
 
@@ -151,7 +198,8 @@ class NotePageConfig {
           other.followTheme == followTheme &&
           other.lineSpacing == lineSpacing &&
           other.showMarginLine == showMarginLine &&
-          other.pageHeight == pageHeight;
+          other.pageHeight == pageHeight &&
+          other.orientation == orientation;
 
   @override
   int get hashCode => Object.hash(
@@ -161,6 +209,7 @@ class NotePageConfig {
         lineSpacing,
         showMarginLine,
         pageHeight,
+        orientation,
       );
 }
 
@@ -246,13 +295,15 @@ class FloatingImageItem {
   static FloatingImageItem? fromBlock(String id, Map<String, dynamic> map) {
     final mediaId = map['mediaId'] as String?;
     if (mediaId == null || mediaId.isEmpty) return null;
-    final w = ((map['w'] as num?)?.toDouble() ?? 320.0).clamp(48.0, 820.0);
+    final w = ((map['w'] as num?)?.toDouble() ?? 320.0)
+        .clamp(48.0, kUnifiedLandscapeWidth - 40.0);
     final h = ((map['h'] as num?)?.toDouble() ?? 220.0).clamp(48.0, 1200.0);
     return FloatingImageItem(
       id: id,
       mediaId: mediaId,
       name: (map['name'] as String? ?? 'Imagem').trim(),
-      x: ((map['x'] as num?)?.toDouble() ?? 40.0).clamp(0.0, kUnifiedPageWidth - 32),
+      x: ((map['x'] as num?)?.toDouble() ?? 40.0)
+          .clamp(0.0, kUnifiedLandscapeWidth - 32.0),
       y: ((map['y'] as num?)?.toDouble() ?? 160.0).clamp(0.0, 24000.0),
       width: w,
       height: h,

@@ -106,12 +106,16 @@ class NoteSheetThumbnail extends ConsumerWidget {
             final floating = snap?.floatingImages ?? const <FloatingImageItem>[];
             final strokes = snap?.pageStrokes ?? const <InkStroke>[];
 
+            final previewW = cfg.pageWidth;
+            final previewH = cfg.orientation == PageOrientation.landscape
+                ? 840.0
+                : _previewHeight;
             return FittedBox(
               fit: BoxFit.cover,
               alignment: Alignment.topCenter,
               child: SizedBox(
-                width: kUnifiedPageWidth,
-                height: _previewHeight,
+                width: previewW,
+                height: previewH,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [

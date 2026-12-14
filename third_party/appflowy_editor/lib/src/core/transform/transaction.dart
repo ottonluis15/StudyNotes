@@ -347,6 +347,7 @@ extension TextTransaction on Transaction {
     int length,
     String text, {
     Attributes? attributes,
+    Attributes? toggledAttributes,
   }) {
     final delta = node.delta;
     if (delta == null) {
@@ -354,7 +355,7 @@ extension TextTransaction on Transaction {
     }
     var newAttributes = attributes;
     if (attributes == null) {
-      newAttributes = attributes ?? delta.sliceAttributes(index);
+      newAttributes = delta.sliceAttributes(index);
 
       if (newAttributes == null) {
         final slicedDelta = delta.slice(index, index + length);
@@ -363,11 +364,16 @@ extension TextTransaction on Transaction {
         }
       }
     }
+    final mergedAttributes = <String, dynamic>{
+      if (newAttributes != null) ...newAttributes,
+      if (toggledAttributes != null && toggledAttributes.isNotEmpty)
+        ...toggledAttributes,
+    };
 
     final replace = Delta()
       ..retain(index)
       ..delete(length)
-      ..insert(text, attributes: {...newAttributes ?? {}});
+      ..insert(text, attributes: mergedAttributes);
     addDeltaToComposeMap(node, replace);
 
     afterSelection = Selection.collapsed(

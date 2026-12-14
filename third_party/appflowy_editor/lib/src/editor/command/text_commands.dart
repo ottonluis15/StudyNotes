@@ -197,6 +197,8 @@ extension TextTransforms on EditorState {
     if (selection.isCollapsed) {
       if (toggledStyle.containsKey(key)) {
         updateToggledStyle(key, !toggledStyle[key]!);
+      } else if (selection.startIndex == 0) {
+        updateToggledStyle(key, true);
       } else {
         // get the attributes from the previous one character.
         selection = selection.copyWith(
@@ -208,9 +210,10 @@ extension TextTransforms on EditorState {
           ),
         );
         final toggled = nodes.allSatisfyInSelection(selection, (delta) {
-          return delta.everyAttributes(
-            (attributes) => attributes[key] == true,
-          );
+          return delta.isNotEmpty &&
+              delta.everyAttributes(
+                (attributes) => attributes[key] == true,
+              );
         });
         updateToggledStyle(key, !toggled);
       }

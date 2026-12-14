@@ -13,11 +13,33 @@ class EditorToolbar extends StatelessWidget {
     required this.editorState,
     required this.mediaMenu,
     required this.onInsertDrawing,
+    this.isCompact = false,
   });
 
   final EditorState editorState;
   final Widget mediaMenu;
   final VoidCallback onInsertDrawing;
+  final bool isCompact;
+
+  Future<void> _toggleInline(String key) async {
+    if (editorState.isDisposed) return;
+    if (editorState.selection == null) {
+      final root = editorState.document.root;
+      Node? target;
+      for (var i = root.children.length - 1; i >= 0; i--) {
+        if (root.children[i].delta != null) {
+          target = root.children[i];
+          break;
+        }
+      }
+      if (target != null) {
+        editorState.selection = Selection.collapsed(
+          Position(path: target.path, offset: target.delta!.length),
+        );
+      }
+    }
+    await editorState.toggleAttribute(key);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +73,9 @@ class EditorToolbar extends StatelessWidget {
         );
 
     bool inlineActive(String key) {
-      if (selection == null || nodes.isEmpty) return false;
+      if (selection == null || nodes.isEmpty) {
+        return editorState.toggledStyle[key] == true;
+      }
       var range = selection;
       if (range.isCollapsed) {
         if (editorState.toggledStyle.containsKey(key)) {
@@ -66,6 +90,7 @@ class EditorToolbar extends StatelessWidget {
       return nodes.allSatisfyInSelection(
         range,
         (delta) =>
+            delta.isNotEmpty &&
             delta.everyAttributes((attributes) => attributes[key] == true),
       );
     }
@@ -74,139 +99,144 @@ class EditorToolbar extends StatelessWidget {
     final borderSide = BorderSide(
       color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
     );
-    return Container(
-      height: 44,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(top: borderSide, bottom: borderSide),
-      ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        children: [
-          mediaMenu,
-          _IconBtn('Inserir desenho', Icons.gesture, onInsertDrawing),
-          _IconBtn(
-            'Desfazer (Ctrl+Z)',
-            LucideIcons.undo2,
-            canUndo ? () => editorState.undoManager.undo() : null,
-          ),
-          _IconBtn(
-            'Refazer (Ctrl+Y)',
-            LucideIcons.redo2,
-            canRedo ? () => editorState.undoManager.redo() : null,
-          ),
-          const _Sep(),
-          _TextBtn(
-            'Título 1',
-            'H1',
-            blockActive(HeadingBlockKeys.type, level: 1),
-            () => toggleBlockType(
-              editorState,
-              HeadingBlockKeys.type,
-              extra: {HeadingBlockKeys.level: 1},
+    final bar = Focus(
+      canRequestFocus: false,
+      descendantsAreFocusable: false,
+      child: Container(
+        height: isCompact ? 48 : 44,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          border: Border(top: borderSide, bottom: borderSide),
+        ),
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 6),
+          children: [
+            mediaMenu,
+            _IconBtn('Inserir desenho', Icons.gesture, onInsertDrawing),
+            _IconBtn(
+              'Desfazer (Ctrl+Z)',
+              LucideIcons.undo2,
+              canUndo ? () => editorState.undoManager.undo() : null,
             ),
-          ),
-          _TextBtn(
-            'Título 2',
-            'H2',
-            blockActive(HeadingBlockKeys.type, level: 2),
-            () => toggleBlockType(
-              editorState,
-              HeadingBlockKeys.type,
-              extra: {HeadingBlockKeys.level: 2},
+            _IconBtn(
+              'Refazer (Ctrl+Y)',
+              LucideIcons.redo2,
+              canRedo ? () => editorState.undoManager.redo() : null,
             ),
-          ),
-          _TextBtn(
-            'Título 3',
-            'H3',
-            blockActive(HeadingBlockKeys.type, level: 3),
-            () => toggleBlockType(
-              editorState,
-              HeadingBlockKeys.type,
-              extra: {HeadingBlockKeys.level: 3},
+            const _Sep(),
+            _IconBtn(
+              'Negrito (Ctrl+B)',
+              LucideIcons.bold,
+              () => _toggleInline(AppFlowyRichTextKeys.bold),
+              selected: inlineActive(AppFlowyRichTextKeys.bold),
             ),
-          ),
-          _TextBtn(
-            'Parágrafo',
-            'P',
-            blockActive(ParagraphBlockKeys.type),
-            () => toggleBlockType(editorState, ParagraphBlockKeys.type),
-          ),
-          const _Sep(),
-          _IconBtn(
-            'Negrito (Ctrl+B)',
-            LucideIcons.bold,
-            () => editorState.toggleAttribute(AppFlowyRichTextKeys.bold),
-            selected: inlineActive(AppFlowyRichTextKeys.bold),
-          ),
-          _IconBtn(
-            'Itálico (Ctrl+I)',
-            LucideIcons.italic,
-            () => editorState.toggleAttribute(AppFlowyRichTextKeys.italic),
-            selected: inlineActive(AppFlowyRichTextKeys.italic),
-          ),
-          _IconBtn(
-            'Sublinhado (Ctrl+U)',
-            LucideIcons.underline,
-            () => editorState.toggleAttribute(AppFlowyRichTextKeys.underline),
-            selected: inlineActive(AppFlowyRichTextKeys.underline),
-          ),
-          _IconBtn(
-            'Código inline',
-            LucideIcons.terminal,
-            () => editorState.toggleAttribute(AppFlowyRichTextKeys.code),
-            selected: inlineActive(AppFlowyRichTextKeys.code),
-          ),
-          const _Sep(),
-          _IconBtn(
-            'Lista com marcadores',
-            LucideIcons.list,
-            () => toggleBlockType(editorState, BulletedListBlockKeys.type),
-            selected: blockActive(BulletedListBlockKeys.type),
-          ),
-          _IconBtn(
-            'Lista numerada',
-            LucideIcons.listOrdered,
-            () => toggleBlockType(editorState, NumberedListBlockKeys.type),
-            selected: blockActive(NumberedListBlockKeys.type),
-          ),
-          _IconBtn(
-            'Checklist',
-            LucideIcons.listTodo,
-            () => toggleBlockType(
-              editorState,
-              TodoListBlockKeys.type,
-              extra: {TodoListBlockKeys.checked: false},
+            _IconBtn(
+              'Itálico (Ctrl+I)',
+              LucideIcons.italic,
+              () => _toggleInline(AppFlowyRichTextKeys.italic),
+              selected: inlineActive(AppFlowyRichTextKeys.italic),
             ),
-            selected: blockActive(TodoListBlockKeys.type),
-          ),
-          _IconBtn(
-            'Citação',
-            LucideIcons.quote,
-            () => toggleBlockType(editorState, QuoteBlockKeys.type),
-            selected: blockActive(QuoteBlockKeys.type),
-          ),
-          _IconBtn(
-            'Bloco de código',
-            LucideIcons.code,
-            () => insertCodeBlock(editorState),
-            selected: blockActive(CodeBlockKeys.type),
-          ),
-          _IconBtn(
-            'Divisor',
-            LucideIcons.minus,
-            () => insertDividerBlock(editorState),
-          ),
-          const _Sep(),
-          _IconBtn(
-            'Atalhos do editor',
-            LucideIcons.keyboard,
-            () => showEditorShortcutsDialog(context),
-          ),
-        ],
+            _IconBtn(
+              'Sublinhado (Ctrl+U)',
+              LucideIcons.underline,
+              () => _toggleInline(AppFlowyRichTextKeys.underline),
+              selected: inlineActive(AppFlowyRichTextKeys.underline),
+            ),
+            _IconBtn(
+              'Código inline',
+              LucideIcons.terminal,
+              () => _toggleInline(AppFlowyRichTextKeys.code),
+              selected: inlineActive(AppFlowyRichTextKeys.code),
+            ),
+            _IconBtn(
+              'Bloco de código',
+              LucideIcons.code,
+              () => insertCodeBlock(editorState),
+              selected: blockActive(CodeBlockKeys.type),
+            ),
+            const _Sep(),
+            _TextBtn(
+              'Título 1',
+              'H1',
+              blockActive(HeadingBlockKeys.type, level: 1),
+              () => toggleBlockType(
+                editorState,
+                HeadingBlockKeys.type,
+                extra: {HeadingBlockKeys.level: 1},
+              ),
+            ),
+            _TextBtn(
+              'Título 2',
+              'H2',
+              blockActive(HeadingBlockKeys.type, level: 2),
+              () => toggleBlockType(
+                editorState,
+                HeadingBlockKeys.type,
+                extra: {HeadingBlockKeys.level: 2},
+              ),
+            ),
+            _TextBtn(
+              'Título 3',
+              'H3',
+              blockActive(HeadingBlockKeys.type, level: 3),
+              () => toggleBlockType(
+                editorState,
+                HeadingBlockKeys.type,
+                extra: {HeadingBlockKeys.level: 3},
+              ),
+            ),
+            _TextBtn(
+              'Parágrafo',
+              'P',
+              blockActive(ParagraphBlockKeys.type),
+              () => toggleBlockType(editorState, ParagraphBlockKeys.type),
+            ),
+            const _Sep(),
+            _IconBtn(
+              'Lista com marcadores',
+              LucideIcons.list,
+              () => toggleBlockType(editorState, BulletedListBlockKeys.type),
+              selected: blockActive(BulletedListBlockKeys.type),
+            ),
+            _IconBtn(
+              'Lista numerada',
+              LucideIcons.listOrdered,
+              () => toggleBlockType(editorState, NumberedListBlockKeys.type),
+              selected: blockActive(NumberedListBlockKeys.type),
+            ),
+            _IconBtn(
+              'Checklist',
+              LucideIcons.listTodo,
+              () => toggleBlockType(
+                editorState,
+                TodoListBlockKeys.type,
+                extra: {TodoListBlockKeys.checked: false},
+              ),
+              selected: blockActive(TodoListBlockKeys.type),
+            ),
+            _IconBtn(
+              'Citação',
+              LucideIcons.quote,
+              () => toggleBlockType(editorState, QuoteBlockKeys.type),
+              selected: blockActive(QuoteBlockKeys.type),
+            ),
+            _IconBtn(
+              'Divisor',
+              LucideIcons.minus,
+              () => insertDividerBlock(editorState),
+            ),
+            const _Sep(),
+            _IconBtn(
+              'Atalhos do editor',
+              LucideIcons.keyboard,
+              () => showEditorShortcutsDialog(context),
+            ),
+          ],
+        ),
       ),
     );
+    return isCompact ? SafeArea(top: false, child: bar) : bar;
   }
 }
 

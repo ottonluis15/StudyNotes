@@ -64,27 +64,40 @@ Future<void> toggleBlockType(
   await editorState.apply(tx);
 }
 
-/// Insere um bloco de código editável após o bloco atual e garante um parágrafo
-/// abaixo para continuar digitando.
+/// Insere um bloco de código editável após o bloco atual (sempre no nível raiz
+/// do documento, mesmo se o cursor estiver dentro de uma lista) e garante um
+/// parágrafo abaixo para continuar digitando.
 Future<void> insertCodeBlock(
   EditorState editorState, {
   String language = 'dart',
   String initialCode = '',
 }) async {
   final root = editorState.document.root;
-  final basePath = editorState.selection?.end.path ??
-      [root.children.isEmpty ? 0 : root.children.length - 1];
-  final insertPath = root.children.isEmpty ? [0] : basePath.next;
+  final selPath = editorState.selection?.end.path;
+  final index = selPath == null || selPath.isEmpty
+      ? root.children.length
+      : (selPath.first + 1).clamp(0, root.children.length);
   final codeNode = Node(
     type: CodeBlockKeys.type,
     attributes: {
       CodeBlockKeys.code: initialCode,
       CodeBlockKeys.language: language,
+      CodeBlockKeys.autoFocus: true,
     },
   );
+  final needsTrailingParagraph =
+      index == root.children.length || root.children[index].delta == null;
   final tx = editorState.transaction
-    ..insertNode(insertPath, codeNode)
-    ..insertNode(insertPath.next, paragraphNode());
+    ..insertNodes(
+      [index],
+      [
+        codeNode,
+        if (needsTrailingParagraph) paragraphNode(),
+      ],
+    );
+  // Libera a seleção do AppFlowyEditor para o TextField do bloco de código
+  // assumir o teclado nativo sem conflito no Android/iOS.
+  tx.afterSelection = null;
   await editorState.apply(tx);
 }
 

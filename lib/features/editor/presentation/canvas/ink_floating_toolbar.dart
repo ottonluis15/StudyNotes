@@ -431,7 +431,7 @@ class InkFloatingToolbar extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Formas inteligentes'),
                   subtitle: const Text(
-                    'Segure a ponta parada para endireitar retas, círculos e retângulos.',
+                    'Segure a ponta parada para endireitar retas, triângulos, círculos e retângulos.',
                   ),
                   value: controller.quickShapeEnabled,
                   onChanged: controller.setQuickShapeEnabled,
@@ -557,6 +557,26 @@ Future<void> showPaperSettingsSheet(
                         },
                       ),
                   ],
+                ),
+                const SizedBox(height: 16),
+                Text('Orientação da folha', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 8),
+                SegmentedButton<PageOrientation>(
+                  segments: const [
+                    ButtonSegment(
+                      value: PageOrientation.portrait,
+                      label: Text('Retrato'),
+                      icon: Icon(LucideIcons.rectangleVertical, size: 15),
+                    ),
+                    ButtonSegment(
+                      value: PageOrientation.landscape,
+                      label: Text('Paisagem'),
+                      icon: Icon(LucideIcons.rectangleHorizontal, size: 15),
+                    ),
+                  ],
+                  selected: {state.orientation},
+                  onSelectionChanged: (v) =>
+                      update(state.withOrientation(v.first)),
                 ),
                 const SizedBox(height: 16),
                 Text('Estilo da folha', style: theme.textTheme.labelLarge),

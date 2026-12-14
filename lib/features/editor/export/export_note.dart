@@ -193,12 +193,12 @@ class ExportNote {
         for (final s in strokes) {
           maxY = math.max(maxY, s.bounds.bottom + 48);
         }
-        final exportSize = ui.Size(
-          kUnifiedPageWidth,
-          maxY.clamp(480.0, 2600.0),
-        );
         final pageIdx = (b.attributes['pageIndex'] as num?)?.toInt() ?? 0;
         final sheetConfig = pageConfigsByIndex[pageIdx] ?? pageConfig;
+        final exportSize = ui.Size(
+          sheetConfig.pageWidth,
+          maxY.clamp(480.0, 2600.0),
+        );
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder);
         PaperBackgroundPainter.paintPaper(

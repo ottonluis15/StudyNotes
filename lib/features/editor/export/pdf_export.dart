@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../domain/note_page_config.dart';
 import 'export_note.dart';
 
 class _PdfFonts {
@@ -256,10 +257,13 @@ pw.Widget _buildFooter(pw.Context context) => pw.Align(
       ),
     );
 
-/// Exporta uma única nota para PDF paginado (A4), incluindo imagens e desenhos.
+/// Exporta uma única nota para PDF paginado (A4 retrato ou paisagem),
+/// incluindo imagens e desenhos.
 Future<ExportFile> exportPdf(ExportNote note) async {
   final fonts = await _PdfFonts.load();
-  const page = PdfPageFormat.a4;
+  final page = note.pageConfig.orientation == PageOrientation.landscape
+      ? PdfPageFormat.a4.landscape
+      : PdfPageFormat.a4;
   final pdf = pw.Document(title: note.title, theme: fonts.theme);
   final items = _buildNoteWidgets(note, fonts, page);
   pdf.addPage(

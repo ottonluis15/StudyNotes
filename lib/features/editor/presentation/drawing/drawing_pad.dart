@@ -27,12 +27,14 @@ class DrawingPad extends StatefulWidget {
     required this.onChanged,
     this.initialPaper = DrawingPaperStyle.blank,
     this.onPaperChanged,
+    this.initialDrawWithFinger = false,
   });
 
   final List<InkStroke> initial;
   final ValueChanged<List<InkStroke>> onChanged;
   final DrawingPaperStyle initialPaper;
   final ValueChanged<DrawingPaperStyle>? onPaperChanged;
+  final bool initialDrawWithFinger;
 
   @override
   State<DrawingPad> createState() => _DrawingPadState();
@@ -52,7 +54,7 @@ class _DrawingPadState extends State<DrawingPad> {
   InkTool gestureTool = InkTool.pen;
   int color = 0xff1d2535;
   double width = 5;
-  bool finger = false;
+  late bool finger = widget.initialDrawWithFinger;
   bool activePen = false;
   int? pointer;
   Duration? lastPen;

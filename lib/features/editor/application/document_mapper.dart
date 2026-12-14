@@ -295,7 +295,7 @@ abstract final class DocumentMapper {
             orderKey: '~02_page_ink',
             contentJson: jsonEncode({
               'pageIndex': 0,
-              'canvasWidth': kUnifiedPageWidth,
+              'canvasWidth': canvas.pageConfig.pageWidth,
               'canvasHeight': canvas.pageConfig.pageHeight,
               'strokeCount': canvas.pageStrokes.length,
             }),
@@ -352,7 +352,7 @@ abstract final class DocumentMapper {
               orderKey: '~10_s${pageKey}_02_ink',
               contentJson: jsonEncode({
                 'pageIndex': pageIndex,
-                'canvasWidth': kUnifiedPageWidth,
+                'canvasWidth': sheet.pageConfig.pageWidth,
                 'canvasHeight': sheet.pageConfig.pageHeight,
                 'strokeCount': sheet.pageStrokes.length,
               }),
@@ -415,6 +415,8 @@ abstract final class DocumentMapper {
 
   static Attributes _editorNodeToStorageContent(Node node) {
     final map = Attributes.from(node.attributes);
+    map.remove(CodeBlockKeys.autoFocus);
+    map.remove('_autoOpen');
     if (node.type == drawingNodeType) map.remove('ink');
     if (node.delta != null) {
       map['delta'] = node.delta!.toJson();

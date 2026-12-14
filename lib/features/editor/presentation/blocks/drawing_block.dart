@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:appflowy_editor/appflowy_editor.dart' hide Path;
 import 'package:flutter/material.dart';
 
+import '../../../../core/layout/breakpoints.dart';
 import '../../application/pen_input.dart';
 import '../../domain/ink_stroke.dart';
 import '../drawing/drawing_pad.dart';
@@ -53,6 +54,20 @@ class _DrawingBlockState extends State<_DrawingBlock> {
   Path _inlineLivePath = Path();
   Offset _inlineLast = Offset.zero;
   final Set<String> _inlineErased = {};
+
+  bool _autoOpened = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.node.attributes['_autoOpen'] == true && !_autoOpened) {
+      _autoOpened = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_edit());
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -104,12 +119,17 @@ class _DrawingBlockState extends State<_DrawingBlock> {
 
   Future<void> _edit() async {
     _refresh();
+    if (!widget.editor.isDisposed) {
+      widget.editor.selection = null;
+    }
+    final isCompact = Breakpoints.isCompact(context);
     await showDialog<void>(
       context: context,
       useSafeArea: false,
       builder: (_) => DrawingPad(
         initial: _strokes,
         initialPaper: _paper,
+        initialDrawWithFinger: isCompact,
         onChanged: _commitStrokes,
         onPaperChanged: _setPaper,
       ),
@@ -280,7 +300,11 @@ class _DrawingBlockState extends State<_DrawingBlock> {
                   ],
                 ),
               ),
-              TextButton(
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
                 onPressed: _edit,
                 child: Text(_strokes.isEmpty ? 'Desenhar' : 'Editar desenho'),
               ),

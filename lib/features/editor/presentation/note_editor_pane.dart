@@ -435,6 +435,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
 
   void _onPageConfigChanged(NotePageConfig next, {int? pageIndex}) {
     final idx = pageIndex ?? _activePageIndex;
+    final prevOrientation = _canvasState.pageConfigAt(idx).orientation;
     setState(() {
       if (idx == 0) {
         _canvasState = _canvasState.copyWith(pageConfig: next);
@@ -446,6 +447,12 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       }
     });
     _triggerCanvasSave();
+    if (next.orientation != prevOrientation && _lastViewportWidth > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _fitViewport(_lastViewportWidth, viewportHeight: _lastViewportHeight);
+      });
+    }
   }
 
   void _onFloatingImagesChanged(
@@ -517,12 +524,15 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final double dx;
     final double dy;
     if (_pageLayoutMode == PageLayoutMode.sideBySide) {
-      final pageLeft = index * (kUnifiedPageWidth + _pageGap);
+      var pageLeft = 0.0;
+      for (var i = 0; i < index; i++) {
+        pageLeft += _canvasState.pageConfigAt(i).pageWidth + _pageGap;
+      }
+      final activeW = _canvasState.pageConfigAt(index).pageWidth;
       if (scaledW <= _lastViewportWidth) {
         dx = (_lastViewportWidth - scaledW) / 2.0;
       } else {
-        dx = (_lastViewportWidth - kUnifiedPageWidth * scale) / 2.0 -
-            pageLeft * scale;
+        dx = (_lastViewportWidth - activeW * scale) / 2.0 - pageLeft * scale;
       }
       dy = 12.0;
     } else {
@@ -553,7 +563,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     if (noteId == null || _pages.isEmpty) return;
     _captureAllExtraDocuments();
     final inherited = _activePageConfig.copyWith(
-      pageHeight: kUnifiedPageMinHeight,
+      pageHeight: _activePageConfig.minPageHeight,
     );
     final freshDoc = Document.blank(withInitialText: true);
     final newSheet = NotePageSheet(
@@ -703,7 +713,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     if (targetHeight <= cfg.pageHeight) return;
     _onPageConfigChanged(
       cfg.copyWith(
-        pageHeight: targetHeight.clamp(kUnifiedPageMinHeight, 24000.0),
+        pageHeight: targetHeight.clamp(cfg.minPageHeight, 24000.0),
       ),
       pageIndex: idx,
     );
@@ -760,12 +770,12 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final maxZ =
         currentImages.fold<int>(0, (m, item) => math.max(m, item.zIndex));
 
+    final pageW = _activePageConfig.pageWidth;
     final item = FloatingImageItem(
       id: _uuid.v7(),
       mediaId: mediaId,
       name: name,
-      x: ((kUnifiedPageWidth - targetW) / 2 + cascade)
-          .clamp(24.0, kUnifiedPageWidth - targetW - 24),
+      x: ((pageW - targetW) / 2 + cascade).clamp(24.0, pageW - targetW - 24),
       y: _visibleTopY() + cascade,
       width: targetW,
       height: targetH,
@@ -828,24 +838,28 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   Size _layoutContentSize() {
     final count = math.max(1, _canvasState.totalPages);
     if (_pageLayoutMode == PageLayoutMode.single || count == 1) {
-      return Size(kUnifiedPageWidth, _activePageConfig.pageHeight);
+      return Size(_activePageConfig.pageWidth, _activePageConfig.pageHeight);
     }
     if (_pageLayoutMode == PageLayoutMode.sideBySide) {
-      var maxH = kUnifiedPageMinHeight;
+      var totalW = 0.0;
+      var maxH = kUnifiedLandscapeMinHeight;
       for (var i = 0; i < count; i++) {
-        maxH = math.max(maxH, _canvasState.pageConfigAt(i).pageHeight);
+        final cfg = _canvasState.pageConfigAt(i);
+        totalW += cfg.pageWidth;
+        if (i > 0) totalW += _pageGap;
+        maxH = math.max(maxH, cfg.pageHeight);
       }
-      return Size(
-        count * kUnifiedPageWidth + (count - 1) * _pageGap,
-        maxH,
-      );
+      return Size(totalW, maxH);
     }
+    var maxW = kUnifiedPageWidth;
     var totalH = 0.0;
     for (var i = 0; i < count; i++) {
-      totalH += _canvasState.pageConfigAt(i).pageHeight;
+      final cfg = _canvasState.pageConfigAt(i);
+      maxW = math.max(maxW, cfg.pageWidth);
+      totalH += cfg.pageHeight;
       if (i > 0) totalH += _pageGap;
     }
-    return Size(kUnifiedPageWidth, totalH);
+    return Size(maxW, totalH);
   }
 
   void _fitViewport(
@@ -995,7 +1009,9 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final item = current[idx];
     if (item.locked) return;
     final updated = item.copyWith(
-      x: (item.x + dx).clamp(0.0, kUnifiedPageWidth - 48.0).toDouble(),
+      x: (item.x + dx)
+          .clamp(0.0, _activePageConfig.pageWidth - 48.0)
+          .toDouble(),
       y: (item.y + dy).clamp(0.0, 23000.0).toDouble(),
     );
     final next = List<FloatingImageItem>.of(current);
@@ -1156,6 +1172,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final floatingImages = _canvasState.floatingImagesAt(pageIndex);
     final isDarkPaper = pageConfig.isDarkBackground(theme.colorScheme.surface);
     final pageTheme = isDarkPaper ? AppTheme.dark() : AppTheme.light();
+    final pageWidth = pageConfig.pageWidth;
     final pageHeight = pageConfig.pageHeight;
     final horizontalPad = pageConfig.paper == DrawingPaperStyle.lined &&
             pageConfig.showMarginLine
@@ -1186,7 +1203,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => _activatePageIfNeeded(pageIndex),
       child: Container(
-        width: kUnifiedPageWidth,
+        width: pageWidth,
         height: pageHeight,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(8),
@@ -1411,7 +1428,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
               images: images,
               items: floatingImages,
               mode: _mode,
-              pageWidth: kUnifiedPageWidth,
+              pageWidth: pageWidth,
               pageHeight: pageHeight,
               selectedId: isActive ? _selectedFloatingImageId : null,
               onSelect: (id) {
@@ -1429,7 +1446,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
             PageInkLayer(
               controller: runtime.inkController,
               mode: _mode,
-              pageWidth: kUnifiedPageWidth,
+              pageWidth: pageWidth,
               pageHeight: pageHeight,
               isDarkBackground: isDarkPaper,
               onRequestHeight: (h) =>
@@ -1492,13 +1509,20 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       onInsertFloatingImage: _insertFloatingImage,
     );
     final pageConfig = _activePageConfig;
+    final pageWidth = pageConfig.pageWidth;
     final pageHeight = pageConfig.pageHeight;
-    final pageBounds = Size(kUnifiedPageWidth, pageHeight);
+    final pageBounds = Size(pageWidth, pageHeight);
 
     final textToolbar = EditorToolbar(
       editorState: editorState,
       mediaMenu: media.menu,
-      onInsertDrawing: () => media.insert(Node(type: drawingNodeType)),
+      isCompact: isCompact,
+      onInsertDrawing: () => media.insert(
+        Node(
+          type: drawingNodeType,
+          attributes: isCompact ? const {'_autoOpen': true} : const {},
+        ),
+      ),
     );
     final inkToolbar = InkFloatingToolbar(
       controller: inkController,
@@ -1844,51 +1868,81 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                               }
                             },
                             child: Padding(
-                              padding: const EdgeInsets.only(bottom: 80),
+                              padding: const EdgeInsets.only(bottom: 120),
                               child: pagesContent,
                             ),
                           ),
                         ),
-                        // Controle de folhas da nota (Folha 1/N + Layout + Nova folha)
+                        // HUD inferior responsivo sem sobreposição entre folhas e zoom
                         Positioned(
-                          left: 12,
-                          bottom: 12,
-                          child: _PageSwitcherPill(
-                            currentIndex: _activePageIndex,
-                            totalPages: _canvasState.totalPages,
-                            layoutMode: _pageLayoutMode,
-                            isCompact: isCompact,
-                            onLayoutChanged: _setPageLayoutMode,
-                            onPrevious: _activePageIndex > 0
-                                ? () => _selectPage(_activePageIndex - 1)
-                                : null,
-                            onNext: _activePageIndex <
-                                    _canvasState.totalPages - 1
-                                ? () => _selectPage(_activePageIndex + 1)
-                                : null,
-                            onAddPage: _addNewPage,
-                            onDuplicatePage: _duplicateCurrentPage,
-                            onDeletePage: _canvasState.totalPages > 1
-                                ? () => unawaited(_deleteCurrentPage())
-                                : null,
-                          ),
-                        ),
-                        // Controles de zoom + centralização (Mobile e Desktop, todos os modos)
-                        Positioned(
-                          right: 12,
-                          bottom: 12,
-                          child: _ZoomPill(
-                            scale: _currentScale,
-                            onZoomOut: () => _zoomBy(0.85, vw, vh),
-                            onZoomIn: () => _zoomBy(1.18, vw, vh),
-                            onCenter: () => _centerViewport(vw, vh),
-                            onFit: () =>
-                                _fitViewport(vw, viewportHeight: vh),
-                            onReset100: () => _fitViewport(
-                              vw,
-                              viewportHeight: vh,
-                              forceOneToOne: true,
-                            ),
+                          left: isCompact ? 8 : 12,
+                          right: isCompact ? 8 : 12,
+                          bottom: isCompact ? 8 : 12,
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: _PageSwitcherPill(
+                                      currentIndex: _activePageIndex,
+                                      totalPages: _canvasState.totalPages,
+                                      layoutMode: _pageLayoutMode,
+                                      orientation: _activePageConfig.orientation,
+                                      isCompact: isCompact,
+                                      onLayoutChanged: _setPageLayoutMode,
+                                      onOrientationChanged: (o) =>
+                                          _onPageConfigChanged(
+                                        _activePageConfig.withOrientation(o),
+                                      ),
+                                      onPrevious: _activePageIndex > 0
+                                          ? () =>
+                                              _selectPage(_activePageIndex - 1)
+                                          : null,
+                                      onNext: _activePageIndex <
+                                              _canvasState.totalPages - 1
+                                          ? () =>
+                                              _selectPage(_activePageIndex + 1)
+                                          : null,
+                                      onAddPage: _addNewPage,
+                                      onDuplicatePage: _duplicateCurrentPage,
+                                      onDeletePage: _canvasState.totalPages > 1
+                                          ? () =>
+                                              unawaited(_deleteCurrentPage())
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: _ZoomPill(
+                                      scale: _currentScale,
+                                      isCompact: isCompact,
+                                      onZoomOut: () => _zoomBy(0.85, vw, vh),
+                                      onZoomIn: () => _zoomBy(1.18, vw, vh),
+                                      onCenter: () => _centerViewport(vw, vh),
+                                      onFit: () => _fitViewport(
+                                        vw,
+                                        viewportHeight: vh,
+                                      ),
+                                      onReset100: () => _fitViewport(
+                                        vw,
+                                        viewportHeight: vh,
+                                        forceOneToOne: true,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -1984,9 +2038,14 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       strikethrough: const TextStyle(decoration: TextDecoration.lineThrough),
       code: TextStyle(
         fontFamily: 'monospace',
-        fontSize: math.max(12.0, lineMetrics.fontSize - 1.5),
-        color: pageTheme.colorScheme.primary,
-        backgroundColor: pageTheme.colorScheme.surfaceContainerHighest,
+        fontWeight: FontWeight.w500,
+        fontSize: math.max(12.0, lineMetrics.fontSize - 1.0),
+        color: pageConfig.isDarkBackground(themeSurface)
+            ? const Color(0xFF93C5FD)
+            : const Color(0xFFB91C1C),
+        backgroundColor: pageConfig.isDarkBackground(themeSurface)
+            ? const Color(0xFF283246)
+            : const Color(0xFFE2E8F0),
       ),
       href: TextStyle(
         color: pageTheme.colorScheme.primary,
@@ -2124,6 +2183,8 @@ enum _PageMenuAction {
   layoutSingle,
   layoutVertical,
   layoutSideBySide,
+  orientationPortrait,
+  orientationLandscape,
   duplicate,
   delete,
 }
@@ -2133,8 +2194,10 @@ class _PageSwitcherPill extends StatelessWidget {
     required this.currentIndex,
     required this.totalPages,
     required this.layoutMode,
+    required this.orientation,
     required this.isCompact,
     required this.onLayoutChanged,
+    required this.onOrientationChanged,
     required this.onPrevious,
     required this.onNext,
     required this.onAddPage,
@@ -2145,8 +2208,10 @@ class _PageSwitcherPill extends StatelessWidget {
   final int currentIndex;
   final int totalPages;
   final PageLayoutMode layoutMode;
+  final PageOrientation orientation;
   final bool isCompact;
   final ValueChanged<PageLayoutMode> onLayoutChanged;
+  final ValueChanged<PageOrientation> onOrientationChanged;
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
   final VoidCallback onAddPage;
@@ -2281,6 +2346,10 @@ class _PageSwitcherPill extends StatelessWidget {
                   onLayoutChanged(PageLayoutMode.vertical);
                 case _PageMenuAction.layoutSideBySide:
                   onLayoutChanged(PageLayoutMode.sideBySide);
+                case _PageMenuAction.orientationPortrait:
+                  onOrientationChanged(PageOrientation.portrait);
+                case _PageMenuAction.orientationLandscape:
+                  onOrientationChanged(PageOrientation.landscape);
                 case _PageMenuAction.duplicate:
                   onDuplicatePage();
                 case _PageMenuAction.delete:
@@ -2288,6 +2357,17 @@ class _PageSwitcherPill extends StatelessWidget {
               }
             },
             itemBuilder: (_) => [
+              CheckedPopupMenuItem(
+                value: _PageMenuAction.orientationPortrait,
+                checked: orientation == PageOrientation.portrait,
+                child: const Text('Folha em retrato'),
+              ),
+              CheckedPopupMenuItem(
+                value: _PageMenuAction.orientationLandscape,
+                checked: orientation == PageOrientation.landscape,
+                child: const Text('Folha em paisagem'),
+              ),
+              const PopupMenuDivider(),
               CheckedPopupMenuItem(
                 value: _PageMenuAction.layoutSingle,
                 checked: layoutMode == PageLayoutMode.single,
@@ -2329,6 +2409,7 @@ class _ZoomPill extends StatelessWidget {
     required this.onCenter,
     required this.onFit,
     required this.onReset100,
+    this.isCompact = false,
   });
 
   final double scale;
@@ -2337,10 +2418,13 @@ class _ZoomPill extends StatelessWidget {
   final VoidCallback onCenter;
   final VoidCallback onFit;
   final VoidCallback onReset100;
+  final bool isCompact;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final btnW = isCompact ? 30.0 : 34.0;
+    final btnH = isCompact ? 32.0 : 34.0;
     return Material(
       elevation: 3,
       borderRadius: BorderRadius.circular(20),
@@ -2351,7 +2435,7 @@ class _ZoomPill extends StatelessWidget {
           IconButton(
             tooltip: 'Diminuir zoom (Ctrl+-)',
             visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: BoxConstraints(minWidth: btnW, minHeight: btnH),
             padding: EdgeInsets.zero,
             icon: const Icon(LucideIcons.zoomOut, size: 15),
             onPressed: onZoomOut,
@@ -2359,8 +2443,8 @@ class _ZoomPill extends StatelessWidget {
           TextButton(
             style: TextButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              minimumSize: const Size(42, 32),
+              padding: EdgeInsets.symmetric(horizontal: isCompact ? 4 : 6),
+              minimumSize: Size(isCompact ? 36 : 42, btnH - 2),
             ),
             onPressed: (scale - 1.0).abs() < 0.05 ? onFit : onReset100,
             child: Text(
@@ -2373,7 +2457,7 @@ class _ZoomPill extends StatelessWidget {
           IconButton(
             tooltip: 'Aumentar zoom (Ctrl++)',
             visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: BoxConstraints(minWidth: btnW, minHeight: btnH),
             padding: EdgeInsets.zero,
             icon: const Icon(LucideIcons.zoomIn, size: 15),
             onPressed: onZoomIn,
@@ -2381,14 +2465,14 @@ class _ZoomPill extends StatelessWidget {
           SizedBox(
             height: 18,
             child: VerticalDivider(
-              width: 6,
+              width: isCompact ? 4 : 6,
               color: theme.colorScheme.outlineVariant,
             ),
           ),
           IconButton(
             tooltip: 'Centralizar folha (Alt+C)',
             visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: BoxConstraints(minWidth: btnW, minHeight: btnH),
             padding: EdgeInsets.zero,
             icon: const Icon(LucideIcons.locateFixed, size: 15),
             onPressed: onCenter,
@@ -2463,9 +2547,16 @@ class _EditorHeaderBar extends StatelessWidget {
     };
 
     return Container(
-      height: 50,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      color: theme.colorScheme.surface,
+      height: isCompact ? 52 : 50,
+      padding: EdgeInsets.symmetric(horizontal: isCompact ? 4 : 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final maxW = constraints.maxWidth;
@@ -2473,6 +2564,43 @@ class _EditorHeaderBar extends StatelessWidget {
           final showSubjectName = !isCompact && maxW >= 680;
           final showSaveLabel =
               !isCompact && (maxW >= 640 || saveStatus != SaveStatus.saved);
+
+          final modeGroup = Container(
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+            decoration: isCompact
+                ? BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest
+                        .withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(12),
+                  )
+                : null,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ModeChipBtn(
+                  tooltip: 'Modo Texto (Alt+1)',
+                  icon: LucideIcons.type,
+                  label: showModeLabels ? 'Texto' : null,
+                  selected: mode == CanvasEditorMode.text,
+                  onTap: () => onModeChanged(CanvasEditorMode.text),
+                ),
+                _ModeChipBtn(
+                  tooltip: 'Modo Desenhar sobre a folha (Alt+2)',
+                  icon: LucideIcons.penTool,
+                  label: showModeLabels ? 'Caneta' : null,
+                  selected: mode == CanvasEditorMode.draw,
+                  onTap: () => onModeChanged(CanvasEditorMode.draw),
+                ),
+                _ModeChipBtn(
+                  tooltip: 'Modo Mover imagens (Alt+3)',
+                  icon: LucideIcons.move,
+                  label: showModeLabels ? 'Mover' : null,
+                  selected: mode == CanvasEditorMode.objects,
+                  onTap: () => onModeChanged(CanvasEditorMode.objects),
+                ),
+              ],
+            ),
+          );
 
           return Row(
             children: [
@@ -2511,27 +2639,7 @@ class _EditorHeaderBar extends StatelessWidget {
                 const SizedBox(width: 8),
               ],
               // Seletor rápido de modo da folha unificada: Texto / Desenhar / Mover
-              _ModeChipBtn(
-                tooltip: 'Modo Texto (Alt+1)',
-                icon: LucideIcons.type,
-                label: showModeLabels ? 'Texto' : null,
-                selected: mode == CanvasEditorMode.text,
-                onTap: () => onModeChanged(CanvasEditorMode.text),
-              ),
-              _ModeChipBtn(
-                tooltip: 'Modo Desenhar sobre a folha (Alt+2)',
-                icon: LucideIcons.penTool,
-                label: showModeLabels ? 'Caneta' : null,
-                selected: mode == CanvasEditorMode.draw,
-                onTap: () => onModeChanged(CanvasEditorMode.draw),
-              ),
-              _ModeChipBtn(
-                tooltip: 'Modo Mover imagens (Alt+3)',
-                icon: LucideIcons.move,
-                label: showModeLabels ? 'Mover' : null,
-                selected: mode == CanvasEditorMode.objects,
-                onTap: () => onModeChanged(CanvasEditorMode.objects),
-              ),
+              modeGroup,
               const Spacer(),
               IconButton(
                 tooltip: 'Papel e cor de fundo (Ctrl+Shift+P)',

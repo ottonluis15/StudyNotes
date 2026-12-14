@@ -10,6 +10,7 @@ abstract final class CodeBlockKeys {
   static const String type = 'code';
   static const String code = 'code';
   static const String language = 'language';
+  static const String autoFocus = '_autoFocus';
 
   static const List<String> supportedLanguages = [
     'texto', 'dart', 'python', 'javascript', 'typescript',
@@ -56,6 +57,7 @@ class CodeBlockComponentWidget extends BlockComponentStatefulWidget {
 
 class _CodeBlockComponentWidgetState extends State<CodeBlockComponentWidget> {
   late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
   late String _language;
   bool _copied = false;
 
@@ -66,6 +68,31 @@ class _CodeBlockComponentWidgetState extends State<CodeBlockComponentWidget> {
       text: widget.node.attributes[CodeBlockKeys.code] as String? ?? '',
     );
     _language = widget.node.attributes[CodeBlockKeys.language] as String? ?? 'texto';
+    _focusNode.addListener(_onFocusChanged);
+    if (widget.node.attributes[CodeBlockKeys.autoFocus] == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        widget.editorState.selection = null;
+        _focusNode.requestFocus();
+        unawaited(
+          Scrollable.ensureVisible(
+            context,
+            duration: const Duration(milliseconds: 220),
+            alignment: 0.35,
+          ),
+        );
+      });
+    }
+  }
+
+  void _onFocusChanged() {
+    if (_focusNode.hasFocus && !widget.editorState.isDisposed) {
+      // Libera a conexão IME do AppFlowyEditor no Android/iOS para o TextField
+      // de código receber digitação sem conflito com o teclado virtual.
+      if (widget.editorState.selection != null) {
+        widget.editorState.selection = null;
+      }
+    }
   }
 
   @override
@@ -83,6 +110,8 @@ class _CodeBlockComponentWidgetState extends State<CodeBlockComponentWidget> {
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChanged);
+    _focusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -169,21 +198,41 @@ class _CodeBlockComponentWidgetState extends State<CodeBlockComponentWidget> {
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: TextField(
-              controller: _controller,
-              maxLines: null,
-              keyboardType: TextInputType.multiline,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5, height: 1.5),
-              decoration: const InputDecoration(
-                isDense: true,
-                filled: false,
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.zero,
-                hintText: '// Digite ou cole seu código aqui...',
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (!widget.editorState.isDisposed) {
+                widget.editorState.selection = null;
+              }
+              _focusNode.requestFocus();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: TextField(
+                controller: _controller,
+                focusNode: _focusNode,
+                maxLines: null,
+                minLines: 2,
+                keyboardType: TextInputType.multiline,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13.5,
+                  height: 1.5,
+                ),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  filled: false,
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                  hintText: '// Digite ou cole seu código aqui...',
+                ),
+                onTap: () {
+                  if (!widget.editorState.isDisposed) {
+                    widget.editorState.selection = null;
+                  }
+                },
+                onChanged: (v) => unawaited(_commit(code: v)),
               ),
-              onChanged: (v) => unawaited(_commit(code: v)),
             ),
           ),
         ],
