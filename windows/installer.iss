@@ -2,7 +2,7 @@
 ; Execute `flutter build windows --release` antes de compilar este arquivo no Inno Setup.
 
 #define MyAppName "Caderno de Estudos"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "ottonluis15"
 #define MyAppURL "https://github.com/ottonluis15/StudyNotes"
 #define MyAppExeName "study_notes.exe"
