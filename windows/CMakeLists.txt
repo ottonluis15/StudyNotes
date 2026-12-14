@@ -117,3 +117,35 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# Bundle Visual C++ redistributable runtime DLLs (msvcp140.dll, vcruntime140.dll,
+# vcruntime140_1.dll, etc.) alongside the executable for app-local deployment so
+# Windows users without VC++ Redistributable installed can launch the app directly.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+include(InstallRequiredSystemLibraries)
+if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+  install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    CONFIGURATIONS Profile;Release
+    COMPONENT Runtime)
+else()
+  set(_FALLBACK_VC_DLLS)
+  foreach(_dll
+    msvcp140.dll
+    msvcp140_1.dll
+    msvcp140_2.dll
+    vcruntime140.dll
+    vcruntime140_1.dll
+    concrt140.dll
+  )
+    if(EXISTS "$ENV{SystemRoot}/System32/${_dll}")
+      list(APPEND _FALLBACK_VC_DLLS "$ENV{SystemRoot}/System32/${_dll}")
+    endif()
+  endforeach()
+  if(_FALLBACK_VC_DLLS)
+    install(PROGRAMS ${_FALLBACK_VC_DLLS}
+      DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+      CONFIGURATIONS Profile;Release
+      COMPONENT Runtime)
+  endif()
+endif()
