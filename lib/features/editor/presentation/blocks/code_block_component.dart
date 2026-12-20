@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -23,11 +24,13 @@ class CodeBlockComponentBuilder extends BlockComponentBuilder {
   CodeBlockComponentBuilder({
     required this.editorState,
     super.configuration = const BlockComponentConfiguration(),
+    this.lineSpacing,
   }) {
     validate = (node) => node.type == CodeBlockKeys.type;
   }
 
   final EditorState editorState;
+  final double? lineSpacing;
 
   @override
   BlockComponentWidget build(BlockComponentContext blockComponentContext) {
@@ -37,6 +40,7 @@ class CodeBlockComponentBuilder extends BlockComponentBuilder {
       node: node,
       configuration: configuration,
       editorState: editorState,
+      lineSpacing: lineSpacing,
     );
   }
 }
@@ -47,9 +51,11 @@ class CodeBlockComponentWidget extends BlockComponentStatefulWidget {
     required super.node,
     required super.configuration,
     required this.editorState,
+    this.lineSpacing,
   });
 
   final EditorState editorState;
+  final double? lineSpacing;
 
   @override
   State<CodeBlockComponentWidget> createState() => _CodeBlockComponentWidgetState();
@@ -148,14 +154,19 @@ class _CodeBlockComponentWidgetState extends State<CodeBlockComponentWidget> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
+    final step = widget.lineSpacing;
+    final snapToLines = step != null && step > 0;
+    final card = Container(
+      margin: EdgeInsets.symmetric(vertical: snapToLines ? 4 : 8),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7)),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+        ),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
@@ -237,6 +248,96 @@ class _CodeBlockComponentWidgetState extends State<CodeBlockComponentWidget> {
           ),
         ],
       ),
+    );
+    if (snapToLines) {
+      return _SnapHeightToStep(step: step, child: card);
+    }
+    return card;
+  }
+}
+
+/// Ajusta a altura de layout para um múltiplo inteiro exato de [step],
+/// mantendo as linhas de texto abaixo do bloco perfeitamente alinhadas às
+/// pautas do papel (em qualquer fonte, escala ou quantidade de linhas).
+class _SnapHeightToStep extends SingleChildRenderObjectWidget {
+  const _SnapHeightToStep({
+    required this.step,
+    required super.child,
+  });
+
+  final double step;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSnapHeightToStep(step: step);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderSnapHeightToStep renderObject,
+  ) {
+    renderObject.step = step;
+  }
+}
+
+class _RenderSnapHeightToStep extends RenderProxyBox {
+  _RenderSnapHeightToStep({required double step}) : _step = step;
+
+  double _step;
+  double get step => _step;
+  set step(double value) {
+    if (_step == value) return;
+    _step = value;
+    markNeedsLayout();
+  }
+
+  double _verticalOffset() {
+    final c = child;
+    if (c == null) return 0.0;
+    final diff = size.height - c.size.height;
+    return diff > 0 ? diff / 2.0 : 0.0;
+  }
+
+  @override
+  void performLayout() {
+    final c = child;
+    if (c == null) {
+      size = constraints.smallest;
+      return;
+    }
+    final width = constraints.hasBoundedWidth ? constraints.maxWidth : null;
+    c.layout(
+      width != null
+          ? BoxConstraints(
+              minWidth: width,
+              maxWidth: width,
+            )
+          : constraints.loosen(),
+      parentUsesSize: true,
+    );
+    final childHeight = c.size.height;
+    final snappedHeight = _step > 0
+        ? (childHeight / _step).ceil().clamp(1, 100000) * _step
+        : childHeight;
+    size = constraints.constrain(Size(c.size.width, snappedHeight));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final c = child;
+    if (c == null) return;
+    context.paintChild(c, offset + Offset(0.0, _verticalOffset()));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final c = child;
+    if (c == null) return false;
+    final dy = _verticalOffset();
+    return result.addWithPaintOffset(
+      offset: Offset(0.0, dy),
+      position: position,
+      hitTest: (r, transformed) => c.hitTest(r, position: transformed),
     );
   }
 }

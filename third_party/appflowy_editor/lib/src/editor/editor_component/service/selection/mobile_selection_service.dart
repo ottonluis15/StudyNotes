@@ -624,6 +624,15 @@ class _MobileSelectionServiceWidgetState
 
     clearSelection();
 
+    final sortedNodes = editorState.getVisibleNodes(
+      context.read<EditorScrollController>(),
+    );
+    if (editorState.editable &&
+        editorState.isOffsetBelowLastNode(sortedNodes, offset)) {
+      editorState.focusLastEditableLine();
+      return;
+    }
+
     Selection? selection;
     if (disableIOSSelectWordEdgeOnTap) {
       final position = getPositionInOffset(offset);
@@ -637,6 +646,9 @@ class _MobileSelectionServiceWidgetState
     }
 
     if (selection == null) {
+      if (editorState.editable && getNodeInOffset(offset) == null) {
+        editorState.focusLastEditableLine();
+      }
       return;
     }
 
@@ -646,6 +658,8 @@ class _MobileSelectionServiceWidgetState
       customSelectionType: SelectionType.inline,
       extraInfo: null,
     );
+    editorState.service.keyboardService?.enable();
+    editorState.service.keyboardService?.enableKeyBoard(selection);
   }
 
   void _onDoubleTapUp(TapUpDetails details) {
@@ -729,18 +743,33 @@ class _MobileSelectionServiceWidgetState
 
     clearSelection();
 
-    // make a collapsed selection at offset
-    final position = getPositionInOffset(offset);
-    if (position == null) {
+    final sortedNodes = editorState.getVisibleNodes(
+      context.read<EditorScrollController>(),
+    );
+    if (editorState.editable &&
+        editorState.isOffsetBelowLastNode(sortedNodes, offset)) {
+      editorState.focusLastEditableLine();
       return;
     }
 
+    // make a collapsed selection at offset
+    final position = getPositionInOffset(offset);
+    if (position == null) {
+      if (editorState.editable && getNodeInOffset(offset) == null) {
+        editorState.focusLastEditableLine();
+      }
+      return;
+    }
+
+    final selection = Selection.collapsed(position);
     editorState.updateSelectionWithReason(
-      Selection.collapsed(position),
+      selection,
       reason: SelectionUpdateReason.uiEvent,
       customSelectionType: SelectionType.inline,
       extraInfo: null,
     );
+    editorState.service.keyboardService?.enable();
+    editorState.service.keyboardService?.enableKeyBoard(selection);
   }
 
   void _onLongPressStartAndroid(LongPressStartDetails details) {

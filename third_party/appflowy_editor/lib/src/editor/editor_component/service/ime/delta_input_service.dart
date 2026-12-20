@@ -53,8 +53,9 @@ class DeltaTextInputService extends TextInputService with DeltaTextInputClient {
   @override
   void attach(
     TextEditingValue textEditingValue,
-    TextInputConfiguration configuration,
-  ) {
+    TextInputConfiguration configuration, {
+    bool forceShow = false,
+  }) {
     if (_textInputConnection == null ||
         _textInputConnection!.attached == false) {
       _textInputConnection = TextInput.attach(

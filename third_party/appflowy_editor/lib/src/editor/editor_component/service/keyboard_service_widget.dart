@@ -121,7 +121,7 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
   // Used in mobile only
   @override
   void enableKeyBoard(Selection selection) {
-    _attachTextInputService(selection);
+    _attachTextInputService(selection, forceShow: true);
   }
 
   @override
@@ -230,7 +230,10 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
     previousSelection = selection;
   }
 
-  void _attachTextInputService(Selection selection) {
+  void _attachTextInputService(
+    Selection selection, {
+    bool forceShow = false,
+  }) {
     final textEditingValue = _getCurrentTextEditingValue(selection);
     AppFlowyEditorLog.editor.debug(
       'keyboard service - attach text input service: $textEditingValue',
@@ -248,6 +251,7 @@ class KeyboardServiceWidgetState extends State<KeyboardServiceWidget>
           allowedMimeTypes:
               widget.contentInsertionConfiguration?.allowedMimeTypes ?? [],
         ),
+        forceShow: forceShow,
       );
       // disable shortcuts when the IME active
       enableIMEShortcuts = textEditingValue.composing == TextRange.empty;

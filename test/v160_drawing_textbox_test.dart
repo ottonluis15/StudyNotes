@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:study_notes/data/local/database.dart';
@@ -19,9 +20,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => initializeDateFormatting('pt_BR'));
 
-  group('v1.6.0 — Caixas de texto dentro do Inserir desenho', () {
+  group('v1.6.0 — Caixas de texto inline dentro do Inserir desenho', () {
     testWidgets(
-      'Desktop: cria, formata, arrasta, redimensiona, duplica e exclui caixa de texto',
+      'Desktop: cria e edita inline (sem modal), formata, não dispara atalhos, arrasta, redimensiona, duplica e exclui',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -41,32 +42,67 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Cria nova caixa de texto
+        // Cria nova caixa de texto — entra em edição inline direto, sem Dialog/BottomSheet
         await tester.tap(find.byTooltip('Adicionar caixa de texto'));
         await tester.pumpAndSettle();
-        expect(find.text('Nova caixa de texto'), findsOneWidget);
-
-        await tester.enterText(
-          find.byKey(const ValueKey('drawing-textbox-input')),
-          'Teorema de Gauss',
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is TextField &&
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>)
+                    .value
+                    .startsWith('drawing-textbox-inline-input-'),
+          ),
+          findsOneWidget,
         );
-        await tester.tap(find.text('Negrito'));
+
+        // Enquanto vazia, ainda não deve ter sido persistida
+        expect(boxes, isEmpty);
+
+        // Digita texto contendo letras de atalho (p, t, l, m, x, r, e, s)
+        final inlineField = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>)
+                  .value
+                  .startsWith('drawing-textbox-inline-input-'),
+        );
+        await tester.enterText(inlineField, 'Teorema de Gauss ptl mxres');
+        await tester.pumpAndSettle();
+
+        // Testa tecla de atalho 'p' e 'x' durante a edição: não pode criar nova caixa
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(boxes.length, 1);
+
+        // Formata direto pela barrinha flutuante (Negrito, Itálico, A+, Fundo Creme)
+        await tester.tap(find.byTooltip('Negrito'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Itálico'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Aumentar fonte'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Fundo da caixa'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Creme'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('drawing-textbox-save')));
+
+        // Conclui a edição inline
+        await tester.tap(find.byTooltip('Concluir edição'));
         await tester.pumpAndSettle();
 
         expect(boxes.length, 1);
         final created = boxes.single;
-        expect(created.text, 'Teorema de Gauss');
+        expect(created.text, 'Teorema de Gauss ptl mxres');
         expect(created.bold, isTrue);
+        expect(created.italic, isTrue);
         expect(created.backgroundArgb, 0xF2FEF9C3);
-        expect(created.fontSize, 24.0);
-
-        // Aumenta fonte pela barrinha flutuante
-        await tester.tap(find.byTooltip('Aumentar fonte'));
-        await tester.pumpAndSettle();
-        expect(boxes.single.fontSize, 26.0);
+        expect(created.fontSize, 26.0);
 
         // Move a caixa arrastando
         final origX = boxes.single.x;
@@ -88,6 +124,22 @@ void main() {
         await tester.pumpAndSettle();
         expect(boxes.single.width, greaterThan(origW + 30));
 
+        // Reabre edição inline tocando novamente na caixa selecionada
+        await tester.tap(find.text('Teorema de Gauss ptl mxres'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(ValueKey('drawing-textbox-inline-input-${created.id}')),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.byKey(ValueKey('drawing-textbox-inline-input-${created.id}')),
+          'Texto editado inline',
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(boxes.single.text, 'Texto editado inline');
+
         // Duplica a caixa
         await tester.tap(find.byTooltip('Duplicar texto'));
         await tester.pumpAndSettle();
@@ -101,7 +153,7 @@ void main() {
     );
 
     testWidgets(
-      'Mobile (360×740): adiciona e edita caixa de texto via BottomSheet sem overflow',
+      'Mobile (360×740): edita caixa de texto inline sem modal e descarta caixa vazia ao concluir',
       (tester) async {
         tester.view.physicalSize = const Size(360, 740);
         tester.view.devicePixelRatio = 1.0;
@@ -121,29 +173,43 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Criar e concluir sem digitar deve descartar a caixa vazia
+        await tester.tap(find.byTooltip('Adicionar caixa de texto'));
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byTooltip('Concluir edição'));
+        await tester.pumpAndSettle();
+        expect(boxes, isEmpty);
+
+        // Criar, digitar inline e concluir
         await tester.tap(find.byTooltip('Adicionar caixa de texto'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        await tester.enterText(
-          find.byKey(const ValueKey('drawing-textbox-input')),
-          'Legenda celular',
+        final inlineField = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>)
+                  .value
+                  .startsWith('drawing-textbox-inline-input-'),
         );
-        await tester.tap(find.byKey(const ValueKey('drawing-textbox-save')));
+        await tester.enterText(inlineField, 'Legenda celular');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Concluir edição'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
         expect(boxes.length, 1);
         expect(boxes.single.text, 'Legenda celular');
 
-        // Edita pela barrinha flutuante
+        // Reabre edição inline pelo botão da barrinha flutuante
         await tester.tap(find.byTooltip('Editar texto'));
         await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byKey(const ValueKey('drawing-textbox-input')),
-          'Legenda atualizada',
-        );
-        await tester.tap(find.byKey(const ValueKey('drawing-textbox-save')));
+        await tester.enterText(inlineField, 'Legenda atualizada');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Concluir edição'));
         await tester.pumpAndSettle();
         expect(boxes.single.text, 'Legenda atualizada');
         expect(tester.takeException(), isNull);

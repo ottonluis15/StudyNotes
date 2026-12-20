@@ -253,6 +253,16 @@ class _DesktopSelectionServiceWidgetState
     }
 
     final offset = details.globalPosition;
+    final sortedNodes = editorState.getVisibleNodes(
+      context.read<EditorScrollController>(),
+    );
+    if (editorState.editable &&
+        editorState.isOffsetBelowLastNode(sortedNodes, offset)) {
+      _panStartOffset = null;
+      final target = editorState.focusLastEditableLine();
+      _panStartPosition = target?.end;
+      return;
+    }
     final node = getNodeInOffset(offset);
     final selectable = node?.selectable;
     if (selectable == null) {

@@ -56,7 +56,7 @@ class _DrawingPadState extends State<DrawingPad> {
   late List<DrawingTextBox> _textBoxes =
       List.unmodifiable(widget.initialTextBoxes);
   String? _selectedTextBoxId;
-  bool _textDialogOpen = false;
+  String? _editingTextBoxId;
 
   final TransformationController _viewCtrl = TransformationController();
   double _zoomScale = 1.0;
@@ -171,67 +171,103 @@ class _DrawingPadState extends State<DrawingPad> {
     } else {
       _textBoxes = frozen;
     }
-    widget.onTextBoxesChanged?.call(frozen);
+    widget.onTextBoxesChanged?.call(
+      frozen.where((b) => b.text.trim().isNotEmpty).toList(growable: false),
+    );
   }
 
-  Future<void> _addTextBox() async {
-    if (_textDialogOpen) return;
-    _textDialogOpen = true;
-    try {
-      final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
-      final cascade = (_textBoxes.length % 6) * 28.0;
-      final draft = DrawingTextBox(
-        id: InkStroke.uuid.v4(),
-        text: '',
-        x: (120.0 + cascade).clamp(0.0, inkPage.width - 280.0).toDouble(),
-        y: (120.0 + cascade).clamp(0.0, inkPage.height - 120.0).toDouble(),
-        colorArgb: isDarkBg ? 0xFFFFFFFF : 0xFF1D2535,
-      );
-      final saved = await showDrawingTextBoxEditor(
-        context,
-        initial: draft,
-        isDarkCanvas: isDarkBg,
-      );
-      if (!mounted || saved == null) return;
-      _commitTextBoxes([..._textBoxes, saved]);
-      setState(() => _selectedTextBoxId = saved.id);
-    } finally {
-      _textDialogOpen = false;
-    }
+  void _addTextBox() {
+    _finishEditingTextBox();
+    final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
+    final cascade = (_textBoxes.length % 6) * 28.0;
+    final created = DrawingTextBox(
+      id: InkStroke.uuid.v4(),
+      text: '',
+      x: (120.0 + cascade).clamp(0.0, inkPage.width - 280.0).toDouble(),
+      y: (120.0 + cascade).clamp(0.0, inkPage.height - 120.0).toDouble(),
+      colorArgb: isDarkBg ? 0xFFFFFFFF : 0xFF1D2535,
+    );
+    _commitTextBoxes([..._textBoxes, created]);
+    setState(() {
+      _selectedTextBoxId = created.id;
+      _editingTextBoxId = created.id;
+    });
   }
 
-  Future<void> _editTextBox(DrawingTextBox box) async {
-    if (_textDialogOpen) return;
-    _textDialogOpen = true;
-    try {
-      final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
-      final saved = await showDrawingTextBoxEditor(
-        context,
-        initial: box,
-        isDarkCanvas: isDarkBg,
-      );
-      if (!mounted || saved == null) return;
-      _commitTextBoxes([
-        for (final item in _textBoxes)
-          if (item.id == saved.id) saved else item,
-      ]);
-      setState(() => _selectedTextBoxId = saved.id);
-    } finally {
-      _textDialogOpen = false;
+  void _startEditingTextBox(String id) {
+    if (_editingTextBoxId != null && _editingTextBoxId != id) {
+      _finishEditingTextBox();
     }
+    if (!mounted) return;
+    setState(() {
+      _selectedTextBoxId = id;
+      _editingTextBoxId = id;
+    });
+  }
+
+  void _finishEditingTextBox({bool clearSelection = false}) {
+    final editingId = _editingTextBoxId;
+    if (editingId == null) {
+      if (clearSelection && _selectedTextBoxId != null && mounted) {
+        setState(() => _selectedTextBoxId = null);
+      }
+      return;
+    }
+
+    final idx = _textBoxes.indexWhere((b) => b.id == editingId);
+    List<DrawingTextBox>? updated;
+    var removedEdited = false;
+    if (idx != -1) {
+      final current = _textBoxes[idx];
+      if (current.text.trim().isEmpty) {
+        updated = _textBoxes.where((b) => b.id != editingId).toList();
+        removedEdited = true;
+      } else {
+        final trimmed = current.text.trimRight();
+        if (trimmed != current.text) {
+          updated = [
+            for (final item in _textBoxes)
+              if (item.id == editingId) item.copyWith(text: trimmed) else item,
+          ];
+        }
+      }
+    }
+
+    _editingTextBoxId = null;
+    if (clearSelection || removedEdited) {
+      if (clearSelection || _selectedTextBoxId == editingId) {
+        _selectedTextBoxId = null;
+      }
+    }
+
+    if (updated != null) {
+      _commitTextBoxes(updated);
+    } else if (mounted) {
+      setState(() {});
+    }
+
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   void _duplicateTextBox(DrawingTextBox box) {
-    final copy = box.copyWith(
+    final sourceId = box.id;
+    _finishEditingTextBox();
+    final source =
+        _textBoxes.where((b) => b.id == sourceId).firstOrNull ?? box;
+    if (source.text.trim().isEmpty) return;
+    final copy = source.copyWith(
       id: InkStroke.uuid.v4(),
-      x: (box.x + 28.0).clamp(0.0, inkPage.width - 40.0).toDouble(),
-      y: (box.y + 28.0).clamp(0.0, inkPage.height - 24.0).toDouble(),
+      x: (source.x + 28.0).clamp(0.0, inkPage.width - 40.0).toDouble(),
+      y: (source.y + 28.0).clamp(0.0, inkPage.height - 24.0).toDouble(),
     );
     _commitTextBoxes([..._textBoxes, copy]);
     setState(() => _selectedTextBoxId = copy.id);
   }
 
   void _deleteTextBox(String id) {
+    if (_editingTextBoxId == id) {
+      _editingTextBoxId = null;
+    }
     if (_selectedTextBoxId == id) {
       _selectedTextBoxId = null;
     }
@@ -261,6 +297,7 @@ class _DrawingPadState extends State<DrawingPad> {
     if (ok == true) {
       _controller.clearAll();
       if (_textBoxes.isNotEmpty) {
+        _editingTextBoxId = null;
         _selectedTextBoxId = null;
         _commitTextBoxes(const []);
       }
@@ -294,94 +331,97 @@ class _DrawingPadState extends State<DrawingPad> {
     final theme = Theme.of(context);
     final isCompact = Breakpoints.isCompact(context);
     final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
+    final isEditingText = _editingTextBoxId != null;
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
-            _controller.undo,
-        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true):
-            _controller.undo,
-        const SingleActivator(LogicalKeyboardKey.keyY, control: true):
-            _controller.redo,
-        const SingleActivator(
-          LogicalKeyboardKey.keyZ,
-          control: true,
-          shift: true,
-        ): _controller.redo,
-        const SingleActivator(
-          LogicalKeyboardKey.keyZ,
-          meta: true,
-          shift: true,
-        ): _controller.redo,
-        const SingleActivator(LogicalKeyboardKey.keyD, control: true): () {
-          final sel = _selectedTextBoxId;
-          if (sel != null) {
-            final box = _textBoxes.where((b) => b.id == sel).firstOrNull;
-            if (box != null) _duplicateTextBox(box);
-          } else {
-            _controller.duplicateSelection(inkPage);
-          }
+        if (!isEditingText) ...{
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+              _controller.undo,
+          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true):
+              _controller.undo,
+          const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+              _controller.redo,
+          const SingleActivator(
+            LogicalKeyboardKey.keyZ,
+            control: true,
+            shift: true,
+          ): _controller.redo,
+          const SingleActivator(
+            LogicalKeyboardKey.keyZ,
+            meta: true,
+            shift: true,
+          ): _controller.redo,
+          const SingleActivator(LogicalKeyboardKey.keyD, control: true): () {
+            final sel = _selectedTextBoxId;
+            if (sel != null) {
+              final box = _textBoxes.where((b) => b.id == sel).firstOrNull;
+              if (box != null) _duplicateTextBox(box);
+            } else {
+              _controller.duplicateSelection(inkPage);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () {
+            final sel = _selectedTextBoxId;
+            if (sel != null) {
+              final box = _textBoxes.where((b) => b.id == sel).firstOrNull;
+              if (box != null) _duplicateTextBox(box);
+            } else {
+              _controller.duplicateSelection(inkPage);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.keyX): _addTextBox,
+          const SingleActivator(LogicalKeyboardKey.keyP): () =>
+              _controller.setTool(PageInkTool.pen),
+          const SingleActivator(LogicalKeyboardKey.keyT): () =>
+              _controller.setTool(PageInkTool.fountain),
+          const SingleActivator(LogicalKeyboardKey.keyL): () =>
+              _controller.setTool(PageInkTool.pencil),
+          const SingleActivator(LogicalKeyboardKey.keyM): () =>
+              _controller.setTool(PageInkTool.marker),
+          const SingleActivator(LogicalKeyboardKey.keyG): () =>
+              _controller.setTool(PageInkTool.fill),
+          const SingleActivator(LogicalKeyboardKey.keyE): () =>
+              _controller.setTool(
+                _controller.tool == PageInkTool.eraserStroke
+                    ? PageInkTool.eraserPrecision
+                    : PageInkTool.eraserStroke,
+              ),
+          const SingleActivator(LogicalKeyboardKey.keyS): () =>
+              _controller.setTool(PageInkTool.select),
+          const SingleActivator(LogicalKeyboardKey.keyR): () =>
+              _controller.setTool(PageInkTool.ruler),
+          const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+              _controller.setWidth(_controller.width - 1.5),
+          const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+              _controller.setWidth(_controller.width + 1.5),
+          const SingleActivator(LogicalKeyboardKey.delete): () {
+            final sel = _selectedTextBoxId;
+            if (sel != null) {
+              _deleteTextBox(sel);
+            } else {
+              _controller.deleteSelection();
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.backspace): () {
+            final sel = _selectedTextBoxId;
+            if (sel != null) {
+              _deleteTextBox(sel);
+            } else {
+              _controller.deleteSelection();
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+              _setPadZoom(_zoomScale * 1.25, _lastViewport),
+          const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+              _setPadZoom(_zoomScale / 1.25, _lastViewport),
+          const SingleActivator(LogicalKeyboardKey.digit0, control: true):
+              _resetPadZoom,
         },
-        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () {
-          final sel = _selectedTextBoxId;
-          if (sel != null) {
-            final box = _textBoxes.where((b) => b.id == sel).firstOrNull;
-            if (box != null) _duplicateTextBox(box);
-          } else {
-            _controller.duplicateSelection(inkPage);
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.keyX): () {
-          if (!_textDialogOpen) unawaited(_addTextBox());
-        },
-        const SingleActivator(LogicalKeyboardKey.keyP): () =>
-            _controller.setTool(PageInkTool.pen),
-        const SingleActivator(LogicalKeyboardKey.keyT): () =>
-            _controller.setTool(PageInkTool.fountain),
-        const SingleActivator(LogicalKeyboardKey.keyL): () =>
-            _controller.setTool(PageInkTool.pencil),
-        const SingleActivator(LogicalKeyboardKey.keyM): () =>
-            _controller.setTool(PageInkTool.marker),
-        const SingleActivator(LogicalKeyboardKey.keyG): () =>
-            _controller.setTool(PageInkTool.fill),
-        const SingleActivator(LogicalKeyboardKey.keyE): () =>
-            _controller.setTool(
-              _controller.tool == PageInkTool.eraserStroke
-                  ? PageInkTool.eraserPrecision
-                  : PageInkTool.eraserStroke,
-            ),
-        const SingleActivator(LogicalKeyboardKey.keyS): () =>
-            _controller.setTool(PageInkTool.select),
-        const SingleActivator(LogicalKeyboardKey.keyR): () =>
-            _controller.setTool(PageInkTool.ruler),
-        const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
-            _controller.setWidth(_controller.width - 1.5),
-        const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
-            _controller.setWidth(_controller.width + 1.5),
-        const SingleActivator(LogicalKeyboardKey.delete): () {
-          final sel = _selectedTextBoxId;
-          if (sel != null) {
-            _deleteTextBox(sel);
-          } else {
-            _controller.deleteSelection();
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.backspace): () {
-          final sel = _selectedTextBoxId;
-          if (sel != null) {
-            _deleteTextBox(sel);
-          } else {
-            _controller.deleteSelection();
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
-            _setPadZoom(_zoomScale * 1.25, _lastViewport),
-        const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
-            _setPadZoom(_zoomScale / 1.25, _lastViewport),
-        const SingleActivator(LogicalKeyboardKey.digit0, control: true):
-            _resetPadZoom,
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_selectedTextBoxId != null) {
+          if (_editingTextBoxId != null) {
+            _finishEditingTextBox();
+          } else if (_selectedTextBoxId != null) {
             setState(() => _selectedTextBoxId = null);
           } else if (_controller.selectedIds.isNotEmpty) {
             _controller.setSelectedIds(const {});
@@ -416,7 +456,10 @@ class _DrawingPadState extends State<DrawingPad> {
                         IconButton(
                           tooltip: 'Voltar à nota',
                           icon: const Icon(Icons.arrow_back),
-                          onPressed: () => Navigator.of(context).pop(),
+                          onPressed: () {
+                            _finishEditingTextBox();
+                            Navigator.of(context).pop();
+                          },
                         ),
                         Expanded(
                           child: Text(
@@ -524,12 +567,12 @@ class _DrawingPadState extends State<DrawingPad> {
                                                   behavior: HitTestBehavior
                                                       .translucent,
                                                   onPointerDown: (_) {
-                                                    if (_selectedTextBoxId !=
-                                                        null) {
-                                                      setState(
-                                                        () =>
-                                                            _selectedTextBoxId =
-                                                                null,
+                                                    if (_editingTextBoxId !=
+                                                            null ||
+                                                        _selectedTextBoxId !=
+                                                            null) {
+                                                      _finishEditingTextBox(
+                                                        clearSelection: true,
                                                       );
                                                     }
                                                   },
@@ -566,13 +609,24 @@ class _DrawingPadState extends State<DrawingPad> {
                                                   boxes: _textBoxes,
                                                   selectedId:
                                                       _selectedTextBoxId,
-                                                  onSelect: (id) => setState(
-                                                    () =>
-                                                        _selectedTextBoxId = id,
-                                                  ),
-                                                  onEdit: (box) => unawaited(
-                                                    _editTextBox(box),
-                                                  ),
+                                                  editingId: _editingTextBoxId,
+                                                  isDarkCanvas: isDarkBg,
+                                                  onSelect: (id) {
+                                                    if (_editingTextBoxId !=
+                                                            null &&
+                                                        _editingTextBoxId !=
+                                                            id) {
+                                                      _finishEditingTextBox();
+                                                    }
+                                                    setState(
+                                                      () => _selectedTextBoxId =
+                                                          id,
+                                                    );
+                                                  },
+                                                  onStartEdit:
+                                                      _startEditingTextBox,
+                                                  onFinishEdit: () =>
+                                                      _finishEditingTextBox(),
                                                   onChanged: _commitTextBoxes,
                                                   onDuplicate:
                                                       _duplicateTextBox,

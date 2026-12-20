@@ -1375,6 +1375,48 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     );
   }
 
+  void _focusLastTextLine(int pageIndex) {
+    if (_mode != CanvasEditorMode.text) return;
+    if (pageIndex < 0 || pageIndex >= _pages.length) return;
+    _activatePageIfNeeded(pageIndex);
+    if (_selectedFloatingImageId != null ||
+        _selectedFloatingDrawingId != null) {
+      setState(() {
+        _selectedFloatingImageId = null;
+        _selectedFloatingDrawingId = null;
+      });
+    }
+    _titleFocusNode.unfocus();
+    final editorState = _pages[pageIndex].editorState;
+    if (!editorState.editable || editorState.isDisposed) return;
+
+    final last = editorState.document.root.children.lastOrNull;
+    final Selection target;
+    if (last != null && last.delta != null) {
+      target = Selection.collapsed(
+        Position(path: last.path, offset: last.delta!.length),
+      );
+    } else {
+      final newPath = [editorState.document.root.children.length];
+      target = Selection.collapsed(Position(path: newPath, offset: 0));
+      final tx = editorState.transaction
+        ..insertNode(newPath, paragraphNode())
+        ..afterSelection = target;
+      unawaited(editorState.apply(tx, withUpdateSelection: false));
+    }
+
+    unawaited(
+      editorState.updateSelectionWithReason(
+        target,
+        reason: SelectionUpdateReason.uiEvent,
+        customSelectionType: SelectionType.inline,
+        extraInfo: null,
+      ),
+    );
+    editorState.service.keyboardService?.enable();
+    editorState.service.keyboardService?.enableKeyBoard(target);
+  }
+
   void _deleteActiveSelection() {
     final ink = _activeInkController;
     if (_mode == CanvasEditorMode.draw &&
@@ -1487,12 +1529,18 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                 behavior: HitTestBehavior.translucent,
                 onTap: () {
                   _activatePageIfNeeded(pageIndex);
-                  if (_selectedFloatingImageId != null ||
-                      _selectedFloatingDrawingId != null) {
+                  final hadFloatingSelection =
+                      _selectedFloatingImageId != null ||
+                          _selectedFloatingDrawingId != null;
+                  if (hadFloatingSelection) {
                     setState(() {
                       _selectedFloatingImageId = null;
                       _selectedFloatingDrawingId = null;
                     });
+                    return;
+                  }
+                  if (isCompact && _mode == CanvasEditorMode.text) {
+                    _focusLastTextLine(pageIndex);
                   }
                 },
                 child: Column(
@@ -1646,7 +1694,13 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                           ),
                           editorState: editorState,
                           editable: _mode == CanvasEditorMode.text,
-                          footer: const SizedBox(height: 80),
+                          footer: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _focusLastTextLine(pageIndex),
+                            child: SizedBox(
+                              height: math.max(160.0, pageHeight * 0.25),
+                            ),
+                          ),
                           editorStyle: _buildEditorStyle(
                             pageTheme,
                             pageConfig,
@@ -2333,10 +2387,12 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final builders = <String, BlockComponentBuilder>{
       ...standardBlockComponentBuilderMap,
     };
-    if (lineMetrics.alignToLines) {
-      final zeroPadConfig = standardBlockComponentConfiguration.copyWith(
-        padding: (_) => EdgeInsets.zero,
-      );
+    final zeroPadConfig = lineMetrics.alignToLines
+        ? standardBlockComponentConfiguration.copyWith(
+            padding: (_) => EdgeInsets.zero,
+          )
+        : null;
+    if (zeroPadConfig != null) {
       builders[ParagraphBlockKeys.type] = ParagraphBlockComponentBuilder(
         configuration: zeroPadConfig.copyWith(
           placeholderText: (_) => ' ',
@@ -2378,8 +2434,11 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       lineSpacing: lineMetrics.alignToLines ? lineMetrics.step : null,
       onDetachToCanvas: _detachLegacyDrawingNode,
     );
-    builders[CodeBlockKeys.type] =
-        CodeBlockComponentBuilder(editorState: editorState);
+    builders[CodeBlockKeys.type] = CodeBlockComponentBuilder(
+      editorState: editorState,
+      configuration: zeroPadConfig ?? standardBlockComponentConfiguration,
+      lineSpacing: lineMetrics.alignToLines ? lineMetrics.step : null,
+    );
     return builders;
   }
 

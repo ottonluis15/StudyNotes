@@ -4,6 +4,25 @@ Todas as mudanças relevantes do **Study Notes (Caderno de Estudos)** são docum
 
 ---
 
+## [1.6.1] — 2026-12-20
+
+### Adicionado
+- **Edição inline direta nas caixas de texto dentro do "Inserir desenho" (`DrawingPad`)**:
+  - Ao adicionar uma caixa de texto (botão no cabeçalho ou atalho `X` no Desktop), o cursor já abre **diretamente dentro da caixa sobre a lousa** com `TextField` multilinha, sem abrir modal (*Dialog*/*BottomSheet*), tanto no Android quanto no Desktop.
+  - Em caixas existentes, o 1º toque seleciona imediatamente (sem atraso) e tocar novamente — ou acionar o ícone de lápis — abre a edição inline.
+  - Toda a formatação fica na **barra flutuante da caixa**: alça de arraste durante a edição, **Concluir**, **A- / A+**, **Negrito**, **Itálico**, **Cor do texto**, **Fundo da caixa** (Transparente, Claro, Creme ou Escuro), **Duplicar** e **Excluir**.
+  - Atalhos de tecla única (`P/T/L/M/G/E/S/R/X`, `[`/`]`, `Delete`/`Backspace`, `Ctrl/Cmd+Z/Y/D`) ficam pausados enquanto você digita (`Esc` conclui a edição), e caixas deixadas vazias são descartadas automaticamente ao concluir ou tocar fora.
+- **Toque em área vazia abre o teclado e posiciona na última linha (Android/iOS e Desktop)**:
+  - Tocar ou clicar em qualquer espaço vazio abaixo do conteúdo (considerando o zoom real do `InteractiveViewer`) posiciona o cursor no **final da última linha editável** — criando um parágrafo ao final caso o último bloco não seja texto (como um bloco de código).
+  - Suporte a `forceShow` no serviço IME do `AppFlowyEditor` vendored para garantir que o teclado virtual sempre abra/reabra no Android e iOS, mesmo após recolher o teclado e tocar novamente na folha.
+- **Testes automatizados**: `test/v160_drawing_textbox_test.dart` atualizado para o fluxo inline (Desktop e Mobile `360×740`) e novo `test/v160_polish_test.dart` cobrindo alinhamento do bloco de código (`32 px` e `24 px`) e toque em área vazia no Android e Desktop.
+
+### Corrigido
+- **Alinhamento do bloco de código no papel pautado/quadriculado/pontilhado**:
+  - Altura de layout travada em múltiplo inteiro exato de `lineSpacing` via `_SnapHeightToStep` (`RenderProxyBox` com `hitTestChildren` sincronizado) e `zeroPadConfig` no `CodeBlockComponentBuilder`, mantendo o texto abaixo perfeitamente alinhado em qualquer quantidade de linhas.
+
+---
+
 ## [1.6.0] — 2026-12-20
 
 ### Adicionado

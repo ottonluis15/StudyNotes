@@ -67,11 +67,29 @@ class NonDeltaTextInputService extends TextInputService with TextInputClient {
   @override
   void attach(
     TextEditingValue textEditingValue,
-    TextInputConfiguration configuration,
-  ) {
+    TextInputConfiguration configuration, {
+    bool forceShow = false,
+  }) {
     final formattedValue = textEditingValue.format();
-    if (!formattedValue.isValid() ||
-        currentTextEditingValue == formattedValue) {
+    if (!formattedValue.isValid()) {
+      return;
+    }
+
+    if (currentTextEditingValue == formattedValue) {
+      if (!forceShow) {
+        return;
+      }
+      if (_textInputConnection == null ||
+          _textInputConnection!.attached == false) {
+        _textInputConnection = TextInput.attach(
+          this,
+          configuration,
+        );
+      }
+      Debounce.cancel(debounceKey);
+      _textInputConnection!
+        ..setEditingState(formattedValue)
+        ..show();
       return;
     }
 

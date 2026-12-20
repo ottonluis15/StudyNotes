@@ -4,7 +4,6 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../../core/layout/breakpoints.dart';
 import '../../domain/ink_stroke.dart';
 import '../canvas/page_ink_layer.dart';
 
@@ -15,326 +14,25 @@ const List<({String label, int? argb})> kTextBoxBackgroundOptions = [
   (label: 'Escuro', argb: 0xDD1E293B),
 ];
 
-/// Abre o editor de caixa de texto dentro do `DrawingPad` (BottomSheet no
-/// Android/Mobile e AlertDialog no Desktop). Retorna `null` se cancelado ou vazio.
-Future<DrawingTextBox?> showDrawingTextBoxEditor(
-  BuildContext context, {
-  required DrawingTextBox initial,
-  required bool isDarkCanvas,
-}) async {
-  final isCompact = Breakpoints.isCompact(context);
-  if (isCompact) {
-    return showModalBottomSheet<DrawingTextBox>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(ctx).bottom,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: _DrawingTextBoxEditorBody(
-                initial: initial,
-                isDarkCanvas: isDarkCanvas,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-  return showDialog<DrawingTextBox>(
-    context: context,
-    builder: (ctx) => Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440, maxHeight: 620),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: _DrawingTextBoxEditorBody(
-            initial: initial,
-            isDarkCanvas: isDarkCanvas,
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _DrawingTextBoxEditorBody extends StatefulWidget {
-  const _DrawingTextBoxEditorBody({
-    required this.initial,
-    required this.isDarkCanvas,
-  });
-
-  final DrawingTextBox initial;
-  final bool isDarkCanvas;
-
-  @override
-  State<_DrawingTextBoxEditorBody> createState() =>
-      _DrawingTextBoxEditorBodyState();
-}
-
-class _DrawingTextBoxEditorBodyState extends State<_DrawingTextBoxEditorBody> {
-  late final TextEditingController _textCtrl =
-      TextEditingController(text: widget.initial.text);
-  late double _fontSize = widget.initial.fontSize;
-  late int _colorArgb = widget.initial.colorArgb;
-  late bool _bold = widget.initial.bold;
-  late bool _italic = widget.initial.italic;
-  late int? _backgroundArgb = widget.initial.backgroundArgb;
-
-  @override
-  void dispose() {
-    _textCtrl.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final trimmed = _textCtrl.text.trimRight();
-    if (trimmed.trim().isEmpty) {
-      Navigator.of(context).pop(null);
-      return;
-    }
-    Navigator.of(context).pop(
-      widget.initial.copyWith(
-        text: trimmed,
-        fontSize: _fontSize,
-        colorArgb: _colorArgb,
-        bold: _bold,
-        italic: _italic,
-        backgroundArgb: _backgroundArgb,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final previewBg = _backgroundArgb != null
-        ? Color(_backgroundArgb!)
-        : (widget.isDarkCanvas
-            ? const Color(0xFF181C24)
-            : const Color(0xFFFFFFFF));
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Icon(LucideIcons.type, size: 18),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                widget.initial.text.isEmpty
-                    ? 'Nova caixa de texto'
-                    : 'Editar caixa de texto',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Container(
-          decoration: BoxDecoration(
-            color: previewBg,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: scheme.outlineVariant),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: TextField(
-            key: const ValueKey('drawing-textbox-input'),
-            controller: _textCtrl,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 6,
-            style: TextStyle(
-              fontSize: _fontSize.clamp(14.0, 28.0),
-              color: Color(_colorArgb),
-              fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
-              fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
-            ),
-            decoration: InputDecoration(
-              hintText: 'Digite o texto...',
-              hintStyle: TextStyle(
-                color: previewBg.computeLuminance() < 0.42
-                    ? Colors.white54
-                    : Colors.black38,
-              ),
-              border: InputBorder.none,
-              isDense: true,
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        // Tamanho da fonte, negrito e itálico
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: scheme.outlineVariant),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: 'Diminuir fonte',
-                    visualDensity: VisualDensity.compact,
-                    constraints:
-                        const BoxConstraints(minWidth: 34, minHeight: 34),
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(LucideIcons.minus, size: 15),
-                    onPressed: _fontSize <= 12
-                        ? null
-                        : () => setState(
-                              () => _fontSize =
-                                  (_fontSize - 2).clamp(12.0, 72.0).toDouble(),
-                            ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text(
-                      '${_fontSize.round()} px',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Aumentar fonte',
-                    visualDensity: VisualDensity.compact,
-                    constraints:
-                        const BoxConstraints(minWidth: 34, minHeight: 34),
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(LucideIcons.plus, size: 15),
-                    onPressed: _fontSize >= 72
-                        ? null
-                        : () => setState(
-                              () => _fontSize =
-                                  (_fontSize + 2).clamp(12.0, 72.0).toDouble(),
-                            ),
-                  ),
-                ],
-              ),
-            ),
-            FilterChip(
-              label: const Text('Negrito'),
-              avatar: const Icon(LucideIcons.bold, size: 14),
-              selected: _bold,
-              visualDensity: VisualDensity.compact,
-              onSelected: (v) => setState(() => _bold = v),
-            ),
-            FilterChip(
-              label: const Text('Itálico'),
-              avatar: const Icon(LucideIcons.italic, size: 14),
-              selected: _italic,
-              visualDensity: VisualDensity.compact,
-              onSelected: (v) => setState(() => _italic = v),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text('Cor do texto', style: theme.textTheme.labelLarge),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final entry in PageInkController.palette.entries)
-              Tooltip(
-                message: entry.value,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => setState(() => _colorArgb = entry.key),
-                  child: Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: Color(entry.key),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _colorArgb == entry.key
-                            ? scheme.primary
-                            : scheme.outlineVariant,
-                        width: _colorArgb == entry.key ? 3.0 : 1.2,
-                      ),
-                    ),
-                    child: _colorArgb == entry.key
-                        ? Icon(
-                            Icons.check,
-                            size: 14,
-                            color: Color(entry.key).computeLuminance() < 0.42
-                                ? Colors.white
-                                : Colors.black87,
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text('Fundo da caixa', style: theme.textTheme.labelLarge),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final option in kTextBoxBackgroundOptions)
-              ChoiceChip(
-                label: Text(option.label),
-                selected: _backgroundArgb == option.argb,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) =>
-                    setState(() => _backgroundArgb = option.argb),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(null),
-              child: const Text('Cancelar'),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              key: const ValueKey('drawing-textbox-save'),
-              onPressed: _save,
-              child: const Text('Salvar'),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
+/// Sentinela usado em `PopupMenuItem<int>` para representar fundo transparente
+/// (`null`), pois o Flutter não dispara `onSelected` quando `value == null`.
+const int _kTransparentBgSentinel = -1;
 
 /// Camada interativa de caixas de texto dentro do `DrawingPad` (`1000 × 720`).
 /// Só intercepta toques em cima de uma caixa; o restante da lousa permanece
 /// 100% livre para pincéis, balde, borracha e régua.
+///
+/// Suporta edição **diretamente dentro da caixa** (inline), sem modal.
 class DrawingTextBoxLayer extends StatefulWidget {
   const DrawingTextBoxLayer({
     super.key,
     required this.boxes,
     required this.selectedId,
+    required this.editingId,
+    required this.isDarkCanvas,
     required this.onSelect,
-    required this.onEdit,
+    required this.onStartEdit,
+    required this.onFinishEdit,
     required this.onChanged,
     required this.onDuplicate,
     required this.onDelete,
@@ -342,8 +40,11 @@ class DrawingTextBoxLayer extends StatefulWidget {
 
   final List<DrawingTextBox> boxes;
   final String? selectedId;
+  final String? editingId;
+  final bool isDarkCanvas;
   final ValueChanged<String?> onSelect;
-  final ValueChanged<DrawingTextBox> onEdit;
+  final ValueChanged<String> onStartEdit;
+  final VoidCallback onFinishEdit;
   final ValueChanged<List<DrawingTextBox>> onChanged;
   final ValueChanged<DrawingTextBox> onDuplicate;
   final ValueChanged<String> onDelete;
@@ -377,9 +78,12 @@ class _DrawingTextBoxLayerState extends State<DrawingTextBoxLayer> {
             key: ValueKey('drawing-textbox-${raw.id}'),
             box: _draft?.id == raw.id ? _draft! : raw,
             selected: widget.selectedId == raw.id,
+            isEditing: widget.editingId == raw.id,
+            isDarkCanvas: widget.isDarkCanvas,
             accent: accent,
             onSelect: () => widget.onSelect(raw.id),
-            onEdit: () => widget.onEdit(_draft?.id == raw.id ? _draft! : raw),
+            onStartEdit: () => widget.onStartEdit(raw.id),
+            onFinishEdit: widget.onFinishEdit,
             onDuplicate: () =>
                 widget.onDuplicate(_draft?.id == raw.id ? _draft! : raw),
             onDelete: () => widget.onDelete(raw.id),
@@ -396,9 +100,12 @@ class _DrawingTextBoxNode extends StatefulWidget {
     super.key,
     required this.box,
     required this.selected,
+    required this.isEditing,
+    required this.isDarkCanvas,
     required this.accent,
     required this.onSelect,
-    required this.onEdit,
+    required this.onStartEdit,
+    required this.onFinishEdit,
     required this.onDuplicate,
     required this.onDelete,
     required this.onPreviewChange,
@@ -407,9 +114,12 @@ class _DrawingTextBoxNode extends StatefulWidget {
 
   final DrawingTextBox box;
   final bool selected;
+  final bool isEditing;
+  final bool isDarkCanvas;
   final Color accent;
   final VoidCallback onSelect;
-  final VoidCallback onEdit;
+  final VoidCallback onStartEdit;
+  final VoidCallback onFinishEdit;
   final VoidCallback onDuplicate;
   final VoidCallback onDelete;
   final ValueChanged<DrawingTextBox> onPreviewChange;
@@ -420,9 +130,61 @@ class _DrawingTextBoxNode extends StatefulWidget {
 }
 
 class _DrawingTextBoxNodeState extends State<_DrawingTextBoxNode> {
+  late final TextEditingController _textCtrl;
+  final FocusNode _focusNode = FocusNode();
+
   DrawingTextBox? _dragStart;
   DrawingTextBox? _latestDraft;
   Offset _pointerStartGlobal = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl = TextEditingController(text: widget.box.text);
+    if (widget.isEditing) {
+      _scheduleFocus();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _DrawingTextBoxNode oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isEditing && !oldWidget.isEditing) {
+      _textCtrl.value = TextEditingValue(
+        text: widget.box.text,
+        selection: TextSelection.collapsed(offset: widget.box.text.length),
+      );
+      _scheduleFocus();
+    } else if (!widget.isEditing && _textCtrl.text != widget.box.text) {
+      _textCtrl.text = widget.box.text;
+    } else if (widget.isEditing &&
+        widget.box.text != _textCtrl.text &&
+        !_focusNode.hasFocus) {
+      _textCtrl.value = TextEditingValue(
+        text: widget.box.text,
+        selection: TextSelection.collapsed(offset: widget.box.text.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scheduleFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isEditing) return;
+      _focusNode.requestFocus();
+    });
+  }
+
+  void _refocusIfEditing() {
+    if (!widget.isEditing) return;
+    _scheduleFocus();
+  }
 
   double _visualScale() {
     final renderBox = context.findRenderObject() as RenderBox?;
@@ -480,6 +242,7 @@ class _DrawingTextBoxNodeState extends State<_DrawingTextBoxNode> {
     _dragStart = null;
     _latestDraft = null;
     widget.onCommit(committed);
+    _refocusIfEditing();
   }
 
   @override
@@ -494,43 +257,96 @@ class _DrawingTextBoxNodeState extends State<_DrawingTextBoxNode> {
     const barHeight = 40.0;
     const barGap = 6.0;
     final showBelow = box.y < barHeight + barGap + 6.0;
+    final alignRight = box.x > inkPage.width - 360.0;
 
-    final body = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      dragStartBehavior: DragStartBehavior.down,
-      onTap: widget.onSelect,
-      onDoubleTap: widget.onEdit,
-      onPanStart: _startMove,
-      onPanUpdate: _updateMove,
-      onPanEnd: (_) => _endDrag(),
-      onPanCancel: _endDrag,
-      child: Container(
+    final effectiveBg = hasBg
+        ? Color(box.backgroundArgb!)
+        : (widget.isDarkCanvas
+            ? const Color(0xFF181C24)
+            : const Color(0xFFFFFFFF));
+    final hintColor =
+        effectiveBg.computeLuminance() < 0.42 ? Colors.white54 : Colors.black38;
+
+    final textStyle = TextStyle(
+      fontSize: box.fontSize,
+      color: Color(box.colorArgb),
+      fontWeight: box.bold ? FontWeight.w700 : FontWeight.w400,
+      fontStyle: box.italic ? FontStyle.italic : FontStyle.normal,
+      height: 1.25,
+    );
+
+    final boxDecoration = BoxDecoration(
+      color: hasBg ? Color(box.backgroundArgb!) : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      border: widget.selected
+          ? Border.all(color: widget.accent, width: 2.2)
+          : (hasBg
+              ? Border.all(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  width: 1.0,
+                )
+              : null),
+    );
+
+    final Widget body;
+    if (widget.isEditing) {
+      body = Container(
         width: box.width,
         padding: EdgeInsets.symmetric(horizontal: padX, vertical: padY),
-        decoration: BoxDecoration(
-          color: hasBg ? Color(box.backgroundArgb!) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: widget.selected
-              ? Border.all(color: widget.accent, width: 2.2)
-              : (hasBg
-                  ? Border.all(
-                      color: Colors.black.withValues(alpha: 0.14),
-                      width: 1.0,
-                    )
-                  : null),
+        decoration: boxDecoration,
+        child: TextField(
+          key: ValueKey('drawing-textbox-inline-input-${box.id}'),
+          controller: _textCtrl,
+          focusNode: _focusNode,
+          autofocus: true,
+          minLines: 1,
+          maxLines: null,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          style: textStyle,
+          cursorColor: widget.accent,
+          decoration: InputDecoration(
+            hintText: 'Digite o texto...',
+            hintStyle: textStyle.copyWith(color: hintColor),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            filled: false,
+            isDense: true,
+            contentPadding: EdgeInsets.zero,
+          ),
+          onChanged: (value) => widget.onCommit(box.copyWith(text: value)),
         ),
-        child: Text(
-          box.text,
-          style: TextStyle(
-            fontSize: box.fontSize,
-            color: Color(box.colorArgb),
-            fontWeight: box.bold ? FontWeight.w700 : FontWeight.w400,
-            fontStyle: box.italic ? FontStyle.italic : FontStyle.normal,
-            height: 1.25,
+      );
+    } else {
+      body = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onTap: () {
+          // Sem onDoubleTap para evitar o atraso de 300ms na arena de gestos:
+          // o 1º toque seleciona instantaneamente e o 2º (toque único na caixa
+          // selecionada ou duplo clique) entra direto em edição inline.
+          if (!widget.selected) {
+            widget.onSelect();
+          } else {
+            widget.onStartEdit();
+          }
+        },
+        onPanStart: _startMove,
+        onPanUpdate: _updateMove,
+        onPanEnd: (_) => _endDrag(),
+        onPanCancel: _endDrag,
+        child: Container(
+          width: box.width,
+          padding: EdgeInsets.symmetric(horizontal: padX, vertical: padY),
+          decoration: boxDecoration,
+          child: Text(
+            box.text.isEmpty ? ' ' : box.text,
+            style: textStyle,
           ),
         ),
-      ),
-    );
+      );
+    }
 
     if (!widget.selected) {
       return Positioned(
@@ -540,6 +356,8 @@ class _DrawingTextBoxNodeState extends State<_DrawingTextBoxNode> {
         child: body,
       );
     }
+
+    const iconConstraints = BoxConstraints(minWidth: 32, minHeight: 32);
 
     final toolbar = Material(
       elevation: 4,
@@ -552,93 +370,255 @@ class _DrawingTextBoxNodeState extends State<_DrawingTextBoxNode> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                tooltip: 'Editar texto',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
+              if (widget.isEditing) ...[
+                Tooltip(
+                  message: 'Arrastar caixa',
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onPanStart: _startMove,
+                      onPanUpdate: _updateMove,
+                      onPanEnd: (_) => _endDrag(),
+                      onPanCancel: _endDrag,
+                      child: const SizedBox(
+                        width: 24,
+                        height: 32,
+                        child: Icon(LucideIcons.gripVertical, size: 16),
+                      ),
+                    ),
+                  ),
                 ),
-                padding: EdgeInsets.zero,
-                iconSize: 17,
-                icon: const Icon(LucideIcons.pencil),
-                onPressed: widget.onEdit,
-              ),
+                IconButton(
+                  tooltip: 'Concluir edição',
+                  visualDensity: VisualDensity.compact,
+                  constraints: iconConstraints,
+                  padding: EdgeInsets.zero,
+                  iconSize: 17,
+                  color: widget.accent,
+                  icon: const Icon(LucideIcons.check),
+                  onPressed: widget.onFinishEdit,
+                ),
+              ] else
+                IconButton(
+                  tooltip: 'Editar texto',
+                  visualDensity: VisualDensity.compact,
+                  constraints: iconConstraints,
+                  padding: EdgeInsets.zero,
+                  iconSize: 16,
+                  icon: const Icon(LucideIcons.pencil),
+                  onPressed: widget.onStartEdit,
+                ),
               IconButton(
                 tooltip: 'Diminuir fonte',
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
-                ),
+                constraints: iconConstraints,
                 padding: EdgeInsets.zero,
-                iconSize: 17,
+                iconSize: 16,
                 icon: const Icon(LucideIcons.minus),
                 onPressed: box.fontSize <= 12
                     ? null
-                    : () => widget.onCommit(
+                    : () {
+                        widget.onCommit(
                           box.copyWith(
                             fontSize: (box.fontSize - 2)
                                 .clamp(12.0, 72.0)
                                 .toDouble(),
                           ),
-                        ),
+                        );
+                        _refocusIfEditing();
+                      },
               ),
               IconButton(
                 tooltip: 'Aumentar fonte',
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
-                ),
+                constraints: iconConstraints,
                 padding: EdgeInsets.zero,
-                iconSize: 17,
+                iconSize: 16,
                 icon: const Icon(LucideIcons.plus),
                 onPressed: box.fontSize >= 72
                     ? null
-                    : () => widget.onCommit(
+                    : () {
+                        widget.onCommit(
                           box.copyWith(
                             fontSize: (box.fontSize + 2)
                                 .clamp(12.0, 72.0)
                                 .toDouble(),
                           ),
-                        ),
+                        );
+                        _refocusIfEditing();
+                      },
               ),
               IconButton(
                 tooltip: 'Negrito',
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
-                ),
+                constraints: iconConstraints,
                 padding: EdgeInsets.zero,
-                iconSize: 17,
+                iconSize: 16,
                 isSelected: box.bold,
                 icon: const Icon(LucideIcons.bold),
-                onPressed: () =>
-                    widget.onCommit(box.copyWith(bold: !box.bold)),
+                onPressed: () {
+                  widget.onCommit(box.copyWith(bold: !box.bold));
+                  _refocusIfEditing();
+                },
+              ),
+              IconButton(
+                tooltip: 'Itálico',
+                visualDensity: VisualDensity.compact,
+                constraints: iconConstraints,
+                padding: EdgeInsets.zero,
+                iconSize: 16,
+                isSelected: box.italic,
+                icon: const Icon(LucideIcons.italic),
+                onPressed: () {
+                  widget.onCommit(box.copyWith(italic: !box.italic));
+                  _refocusIfEditing();
+                },
+              ),
+              PopupMenuButton<int>(
+                tooltip: 'Cor do texto',
+                padding: EdgeInsets.zero,
+                constraints: iconConstraints,
+                onSelected: (argb) {
+                  widget.onCommit(box.copyWith(colorArgb: argb));
+                  _refocusIfEditing();
+                },
+                onCanceled: _refocusIfEditing,
+                itemBuilder: (_) => [
+                  for (final entry in PageInkController.palette.entries)
+                    PopupMenuItem<int>(
+                      value: entry.key,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: Color(entry.key),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: scheme.outlineVariant,
+                                width: 1.0,
+                              ),
+                            ),
+                            child: box.colorArgb == entry.key
+                                ? Icon(
+                                    Icons.check,
+                                    size: 12,
+                                    color:
+                                        Color(entry.key).computeLuminance() <
+                                                0.42
+                                            ? Colors.white
+                                            : Colors.black87,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(entry.value),
+                        ],
+                      ),
+                    ),
+                ],
+                child: SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Center(
+                    child: Container(
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: Color(box.colorArgb),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: scheme.outlineVariant,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              PopupMenuButton<int>(
+                tooltip: 'Fundo da caixa',
+                padding: EdgeInsets.zero,
+                constraints: iconConstraints,
+                onSelected: (raw) {
+                  final nextBg = raw == _kTransparentBgSentinel ? null : raw;
+                  widget.onCommit(box.copyWith(backgroundArgb: nextBg));
+                  _refocusIfEditing();
+                },
+                onCanceled: _refocusIfEditing,
+                itemBuilder: (_) => [
+                  for (final option in kTextBoxBackgroundOptions)
+                    PopupMenuItem<int>(
+                      value: option.argb ?? _kTransparentBgSentinel,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: option.argb != null
+                                  ? Color(option.argb!)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: box.backgroundArgb == option.argb
+                                    ? scheme.primary
+                                    : scheme.outlineVariant,
+                                width: box.backgroundArgb == option.argb
+                                    ? 2.0
+                                    : 1.0,
+                              ),
+                            ),
+                            child: option.argb == null
+                                ? const Icon(LucideIcons.ban, size: 11)
+                                : null,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(option.label),
+                          if (box.backgroundArgb == option.argb) ...[
+                            const Spacer(),
+                            Icon(
+                              Icons.check,
+                              size: 14,
+                              color: scheme.primary,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+                child: SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Center(
+                    child: Icon(
+                      LucideIcons.paintBucket,
+                      size: 16,
+                      color: box.backgroundArgb != null
+                          ? widget.accent
+                          : scheme.onSurface,
+                    ),
+                  ),
+                ),
               ),
               IconButton(
                 tooltip: 'Duplicar texto',
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
-                ),
+                constraints: iconConstraints,
                 padding: EdgeInsets.zero,
-                iconSize: 17,
+                iconSize: 16,
                 icon: const Icon(LucideIcons.copy),
                 onPressed: widget.onDuplicate,
               ),
               IconButton(
                 tooltip: 'Excluir texto',
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
-                ),
+                constraints: iconConstraints,
                 padding: EdgeInsets.zero,
-                iconSize: 17,
+                iconSize: 16,
                 icon: Icon(LucideIcons.trash2, color: scheme.error),
                 onPressed: widget.onDelete,
               ),
@@ -699,26 +679,29 @@ class _DrawingTextBoxNodeState extends State<_DrawingTextBoxNode> {
       ],
     );
 
+    final toolbarPadded = Padding(
+      padding: alignRight
+          ? const EdgeInsets.only(right: handlePad)
+          : const EdgeInsets.only(left: handlePad),
+      child: toolbar,
+    );
+
     return Positioned(
-      left: box.x - handlePad,
+      left: alignRight ? null : box.x - handlePad,
+      right: alignRight ? inkPage.width - (box.x + box.width + handlePad) : null,
       top: showBelow ? box.y : box.y - barHeight - barGap,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: showBelow
             ? [
                 bodyWithHandle,
                 const SizedBox(height: barGap),
-                Padding(
-                  padding: const EdgeInsets.only(left: handlePad),
-                  child: toolbar,
-                ),
+                toolbarPadded,
               ]
             : [
-                Padding(
-                  padding: const EdgeInsets.only(left: handlePad),
-                  child: toolbar,
-                ),
+                toolbarPadded,
                 const SizedBox(height: barGap),
                 bodyWithHandle,
               ],

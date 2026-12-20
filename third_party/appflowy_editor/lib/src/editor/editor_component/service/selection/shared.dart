@@ -179,4 +179,71 @@ extension EditorStateSelection on EditorState {
 
     return min.clamp(start, end);
   }
+
+  /// Retângulo global real de um nó considerando escala/transformação do
+  /// `InteractiveViewer` (diferente de `node.rect`, que ignora escala).
+  Rect? globalVisualRect(Node node) {
+    final rb = node.renderBox;
+    if (rb == null || !rb.attached || !rb.hasSize) {
+      return null;
+    }
+    return MatrixUtils.transformRect(
+      rb.getTransformTo(null),
+      Offset.zero & rb.size,
+    );
+  }
+
+  /// Retorna `true` se [globalOffset] estiver abaixo do último nó visível.
+  bool isOffsetBelowLastNode(List<Node> sortedNodes, Offset globalOffset) {
+    if (sortedNodes.isEmpty) {
+      return true;
+    }
+    double? maxBottom;
+    for (final node in sortedNodes) {
+      final rect = globalVisualRect(node);
+      if (rect == null || rect.isEmpty) {
+        continue;
+      }
+      if (maxBottom == null || rect.bottom > maxBottom) {
+        maxBottom = rect.bottom;
+      }
+    }
+    if (maxBottom == null) {
+      return false;
+    }
+    return globalOffset.dy > maxBottom;
+  }
+
+  /// Posiciona o cursor no final da última linha editável (criando um
+  /// parágrafo ao final se o documento estiver vazio ou terminar em bloco não
+  /// textual) e abre o teclado virtual / foca o editor.
+  Selection? focusLastEditableLine() {
+    if (!editable || isDisposed) {
+      return null;
+    }
+    final last = document.root.children.lastOrNull;
+    final Selection target;
+    if (last != null && last.delta != null) {
+      target = Selection.collapsed(
+        Position(path: last.path, offset: last.delta!.length),
+      );
+    } else {
+      final newPath = [document.root.children.length];
+      target = Selection.collapsed(Position(path: newPath, offset: 0));
+      final tx = transaction
+        ..insertNode(newPath, paragraphNode())
+        ..afterSelection = target;
+      apply(tx, withUpdateSelection: false);
+    }
+
+    updateSelectionWithReason(
+      target,
+      reason: SelectionUpdateReason.uiEvent,
+      customSelectionType: SelectionType.inline,
+      extraInfo: null,
+    );
+    service.keyboardService?.enable();
+    service.keyboardService?.enableKeyBoard(target);
+    return target;
+  }
 }
