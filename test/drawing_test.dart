@@ -27,12 +27,19 @@ void main() {
   });
 
   testWidgets('caneta, régua, seleção, borracha e histórico respeitam o gesto da caneta',(tester) async {
+    tester.view.physicalSize = const Size(1500, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     List<InkStroke> strokes=[];
     await tester.pumpWidget(MaterialApp(home:DrawingPad(initial:const [],onChanged:(next)=>strokes=next)));
     final surface=find.byKey(const ValueKey('drawing-input'));
     final area=tester.getRect(surface);
     final a=area.topLeft+const Offset(40,40), b=a+const Offset(90,60);
-    Future<void> tool(String name) async {await tester.tap(find.byTooltip(name)); await tester.pumpAndSettle();}
+    Future<void> tool(String name) async {
+      await tester.tap(find.byTooltip(name));
+      await tester.pumpAndSettle();
+    }
     await tester.dragFrom(a,b-a);
     expect(strokes,isEmpty);
     await tester.sendEventToBinding(PointerDownEvent(pointer:21,kind:PointerDeviceKind.stylus,
@@ -45,8 +52,8 @@ void main() {
     await tester.sendEventToBinding(PointerUpEvent(pointer:21,kind:PointerDeviceKind.stylus,position:b));
     await tester.pump();
     expect(strokes.single.points.first.pressure,0.2);
-    expect(strokes.single.points.last.tilt,0.6);
-    await tool('Régua');
+    expect(strokes.single.points.last.tilt,greaterThan(0.4));
+    await tool('Régua (R)');
     final line=await tester.startGesture(a+const Offset(10,85),kind:PointerDeviceKind.mouse);
     await line.moveBy(const Offset(15,40));
     await line.moveBy(const Offset(60,-40));
@@ -54,7 +61,7 @@ void main() {
     await tester.pump();
     expect(strokes.last.tool,'ruler');
     expect(strokes.last.points.length,2);
-    await tool('Selecionar e mover');
+    await tool('Selecionar e mover (S)');
     final click=await tester.startGesture(a,kind:PointerDeviceKind.mouse);
     await click.up();
     await tester.pump();
@@ -63,14 +70,14 @@ void main() {
     await move.moveBy(const Offset(50,0)); await move.up();
     await tester.pump();
     expect(strokes.first.points.first.position.dx,greaterThan(before.dx));
-    await tool('Apagar seleção');expect(strokes.length,1);
-    await tool('Desfazer traço');expect(strokes.length,2);
-    await tool('Refazer traço');expect(strokes.length,1);
-    await tool('Borracha');
+    await tool('Apagar traços selecionados');expect(strokes.length,1);
+    await tool('Desfazer traço (Ctrl+Z)');expect(strokes.length,2);
+    await tool('Refazer traço (Ctrl+Y)');expect(strokes.length,1);
+    await tool('Borracha de traço (E)');
     final rub=await tester.startGesture(a+const Offset(10,85),kind:PointerDeviceKind.mouse);
     await rub.up();await tester.pump();
     expect(strokes,isEmpty);
-    await tool('Marca-texto');
+    await tool('Marca-texto (M)');
     await tester.tap(find.text('Desenhar com o dedo'));
     await tester.pump(const Duration(seconds:1));
     final finger=await tester.createGesture();

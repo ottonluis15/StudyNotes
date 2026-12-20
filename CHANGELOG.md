@@ -1,0 +1,71 @@
+# Changelog
+
+Todas as mudanças relevantes do **Study Notes (Caderno de Estudos)** são documentadas neste arquivo.
+
+---
+
+## [1.5.0] — 2026-12-20
+
+### Adicionado
+- **`DrawingPad` ("Inserir desenho") unificado com o modo Desenhar sobre a folha**:
+  - Passa a usar `PageInkController`, `PageInkLayer` e `InkFloatingToolbar` com todas as **9 ferramentas**: Caneta esferográfica, Caneta tinteiro, Lápis, Marca-texto, Balde vetorial, Borracha de traço, Borracha de precisão, Selecionar/mover e Régua (com *snap* de 45° e ângulo).
+  - Sliders contínuos de **espessura** (`1.5–28 px`) e **opacidade** (`12%–100%`), **Estabilizador de traço** (`Desligado`, `Suave`, `Forte`), **Formas inteligentes (`QuickShape`)**, paleta completa e atalhos de teclado no Desktop (`P/T/L/M/G/E/S/R`, `[`/`]`, `Ctrl+Z/Y/D`, `Delete`, `Esc`).
+  - No **Android / Mobile**: barra inferior alcançável pelo polegar com *BottomSheet* completo, *Desenhar com o dedo* e gestos de 2 dedos (Desfazer) / 3 dedos (Refazer).
+- **Seletor de papel e cor de fundo livre no "Inserir desenho"**:
+  - Novo painel responsivo (*BottomSheet* no mobile / *Dialog* no desktop) com 4 estilos de papel (**Em branco**, **Pautado**, **Quadriculado**, **Pontilhado**), **10 cores pré-programadas**, seletor livre **HSV** (Saturação × Brilho + Matiz) e campo **HEX (`#RRGGBB`)** sincronizados ao vivo.
+  - Persistência retrocompatível em `FloatingDrawingItem` (`bgColor`) e suporte no bloco legado (`drawing`), com contraste automático das pautas/grade/pontos e propagação para caixas na nota, miniaturas e exportação PDF/Markdown.
+- **Mesa livre para desenhos (mesmo fora da folha)**:
+  - `FloatingDrawingLayer` desacoplada do recorte (`Clip.antiAlias`) da folha em um palco expandido ao redor das folhas (`_deskMarginX`, `_deskMarginTop`, `_deskMarginBottom`), permitindo posicionar, clicar, arrastar, redimensionar e editar desenhos em qualquer lugar (incluindo coordenadas negativas à esquerda/acima e além da borda direita/inferior) nos modos *Individual*, *Uma embaixo da outra* e *Lado a lado*.
+- **Novos testes automatizados** (`test/v150_drawing_and_zoom_test.dart`): cobrem as ferramentas unificadas no Desktop e Mobile, mudança de cor de fundo por preset e HEX, persistência SQLite fora da folha, arraste para coordenadas negativas e zoom mínimo de **20%**.
+
+### Corrigido
+- **Limite mínimo de zoom corrigido para 20% (antes travava em 85%)**:
+  - Corrigido o cálculo de escala 2D (`_scale2D` + `scaleByDouble(s, s, s, 1.0)`) em `NoteEditorPane`, `DrawingPad` e `FloatingDrawingLayer` — anteriormente o eixo Z permanecia em `1.0`, fazendo `Matrix4.getMaxScaleOnAxis()` retornar no mínimo `1.0` abaixo de 100% e travar o botão `-` em `85%`.
+  - Atualizado `boundaryMargin` para `EdgeInsets.all(double.infinity)` nos dois `InteractiveViewer`s e ajustado `_ZoomPill` para desabilitar `-` apenas em `<= 20%` e `+` apenas em `>= 400%`.
+- Corrigido overflow horizontal no *BottomSheet* de pincéis em telas compactas (`360×740`) posicionando o rótulo **Estabilizador** acima do `SegmentedButton`.
+- Corrigido envio de coordenadas de arraste/redimensionamento e proteção contra zoom/pan acidental com mouse ou palma + stylus no `DrawingPad`.
+
+---
+
+## [1.4.0] — 2026-12-19
+
+### Adicionado
+- **Caixas de desenho livres (`FloatingDrawingLayer`)** fora do fluxo de texto (nunca desalinhando as linhas pautadas), com barra superior enxuta (**arrastar, Editar, Travar, Excluir**), redimensionamento vetorial pelos 4 cantos, persistência no SQLite, miniaturas e exportação PDF/Markdown. Blocos legados travam a altura em múltiplo exato de `lineSpacing` e oferecem a opção **Soltar na folha (mover/redimensionar)**.
+- **Código inline persistente** até desativação manual (`_stickyStyles` no `AppFlowyEditor` vendored).
+- **Pesquisar folha dentro da nota** (botão de lupa no controlador de folhas e `Ctrl/Cmd + G` no desktop), com salto por número ou busca por texto/legendas ignorando acentos.
+- **Zoom no `DrawingPad`** com pinça de 2 dedos e pílula compacta de controle.
+- **Testes automatizados** (`test/v140_features_test.dart`).
+
+### Corrigido
+- Corrigidos zoom e foco ao criar/duplicar folhas nos modos *Uma embaixo da outra* e *Lado a lado*.
+- Removido botão duplicado de **Papel e fundo** da barra inferior mobile e ocultados atalhos de teclado de PC em telas compactas.
+- Corrigidos commits de arraste/redimensionamento/rotação rápidos em `FloatingDrawingLayer` e `FloatingImageLayer`, hit-test da alça de imagem e proteção contra zoom acidental com palma + stylus.
+
+---
+
+## [1.3.0] — 2026-12-14
+
+### Adicionado
+- Orientação de folha **Retrato / Paisagem** (com serialização e exportação PDF).
+- Reconhecimento de **triângulo** no `QuickShape` (além de reta, círculo e retângulo).
+- Melhorias no **código inline**, bloco de código no mobile e HUD sem sobreposição em telas compactas (`360×740`).
+- Testes automatizados (`test/v130_improvements_test.dart`).
+
+---
+
+## [1.2.1] — 2026-12-13
+
+### Corrigido
+- Overflows de UI, limpeza de mídias órfãs e ajustes nos testes do CI.
+- Workflow Android atualizado com Java 21 e `compileSdk` compatível com plugins antigos.
+- Inclusão das DLLs do Visual C++ no instalador Windows.
+
+---
+
+## [1.2.0] — 2026-12-13
+
+### Adicionado
+- **Múltiplas folhas** por nota com visualização *Individual*, *Uma embaixo da outra* e *Lado a lado*.
+- **Página inicial de matérias com capas** automáticas (miniatura da 1ª nota) ou personalizadas (desenho/imagem).
+- **Central visual da matéria**, aba **Tutorial** e atalho global de atalhos (`Ctrl/Cmd + ;`).
+- Workflow do GitHub Actions para build automático de APK/AAB Android e publicação em Releases.

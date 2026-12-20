@@ -172,8 +172,13 @@ class ExportNote {
             .map(InkStroke.read)
             .toList();
         final paper = DrawingPaperStyle.fromKey(b.attributes['paper']);
-        InkPagePainter(strokes, paper: paper)
-            .paint(ui.Canvas(recorder), inkPage);
+        final bgColor =
+            (b.attributes['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF;
+        InkPagePainter(
+          strokes,
+          paper: paper,
+          backgroundColorArgb: bgColor,
+        ).paint(ui.Canvas(recorder), inkPage);
         final picture = recorder.endRecording();
         try {
           image = await picture.toImage(

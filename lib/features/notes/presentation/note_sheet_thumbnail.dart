@@ -207,7 +207,10 @@ class NoteSheetThumbnail extends ConsumerWidget {
                           ),
                         ),
                     for (final drw in floatingDrawings)
-                      if (drw.y < previewH + 120)
+                      if (drw.x + drw.width > 0 &&
+                          drw.x < previewW &&
+                          drw.y + drw.height > 0 &&
+                          drw.y < previewH + 120)
                         Positioned(
                           left: drw.x,
                           top: drw.y,
@@ -219,6 +222,7 @@ class NoteSheetThumbnail extends ConsumerWidget {
                               painter: InkPagePainter(
                                 drw.strokes,
                                 paper: drw.paper,
+                                backgroundColorArgb: drw.backgroundColorArgb,
                               ),
                             ),
                           ),

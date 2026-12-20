@@ -188,6 +188,10 @@ void main() {
     });
 
     testWidgets('rejeita palma por área e por hover da caneta, e suporta duplicar/recolorir/limpar', (tester) async {
+      tester.view.physicalSize = const Size(1500, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       List<InkStroke> strokes = [];
       DrawingPaperStyle? selectedPaper;
 
@@ -293,36 +297,38 @@ void main() {
       expect(strokes.length, 1);
 
       // Selecionar, recolorir e duplicar o traço.
-      await tester.tap(find.byTooltip('Selecionar e mover'));
+      await tester.tap(find.byTooltip('Selecionar e mover (S)'));
       await tester.pumpAndSettle();
       final tapSelect =
           await tester.startGesture(a, kind: PointerDeviceKind.mouse);
       await tapSelect.up();
       await tester.pump();
 
-      await tester.tap(find.byTooltip('Cor do traço'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Vermelho'));
+      await tester.tap(find.byTooltip('Vermelho'));
       await tester.pumpAndSettle();
       expect(strokes.single.argb, 0xffd53939);
 
-      await tester.tap(find.byTooltip('Duplicar seleção'));
+      await tester.tap(find.byTooltip('Duplicar traços selecionados'));
       await tester.pump();
       expect(strokes.length, 2);
 
       // Trocar fundo do papel.
-      await tester.tap(find.byTooltip('Fundo do papel'));
+      await tester.tap(find.byTooltip('Papel e cor de fundo').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Quadriculado'));
       await tester.pumpAndSettle();
       expect(selectedPaper, DrawingPaperStyle.grid);
+      await tester.tap(find.text('Fechar'));
+      await tester.pumpAndSettle();
 
       // Limpar folha e desfazer restaura os 2 traços.
       await tester.tap(find.byTooltip('Limpar folha'));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Limpar'));
+      await tester.pumpAndSettle();
       expect(strokes, isEmpty);
 
-      await tester.tap(find.byTooltip('Desfazer traço'));
+      await tester.tap(find.byTooltip('Desfazer traço (Ctrl+Z)'));
       await tester.pump();
       expect(strokes.length, 2);
 

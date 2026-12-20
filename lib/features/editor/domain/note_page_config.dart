@@ -318,7 +318,8 @@ class FloatingImageItem {
 }
 
 /// Caixa de desenho livre posicionada em coordenadas lógicas da folha.
-/// Ao ficar fora do fluxo de texto, nunca desalinha as linhas pautadas.
+/// Ao ficar fora do fluxo de texto, nunca desalinha as linhas pautadas, e pode
+/// ser posicionada em qualquer lugar da mesa (inclusive fora da folha).
 @immutable
 class FloatingDrawingItem {
   const FloatingDrawingItem({
@@ -330,6 +331,7 @@ class FloatingDrawingItem {
     this.zIndex = 0,
     this.locked = false,
     this.paper = DrawingPaperStyle.blank,
+    this.backgroundColorArgb = 0xFFFFFFFF,
     this.strokes = const [],
   });
 
@@ -341,6 +343,7 @@ class FloatingDrawingItem {
   final int zIndex;
   final bool locked;
   final DrawingPaperStyle paper;
+  final int backgroundColorArgb;
   final List<InkStroke> strokes;
 
   Rect get rect => Rect.fromLTWH(x, y, width, height);
@@ -354,6 +357,7 @@ class FloatingDrawingItem {
     int? zIndex,
     bool? locked,
     DrawingPaperStyle? paper,
+    int? backgroundColorArgb,
     List<InkStroke>? strokes,
   }) {
     return FloatingDrawingItem(
@@ -365,6 +369,7 @@ class FloatingDrawingItem {
       zIndex: zIndex ?? this.zIndex,
       locked: locked ?? this.locked,
       paper: paper ?? this.paper,
+      backgroundColorArgb: backgroundColorArgb ?? this.backgroundColorArgb,
       strokes: strokes ?? this.strokes,
     );
   }
@@ -377,12 +382,13 @@ class FloatingDrawingItem {
         'zIndex': zIndex,
         'locked': locked,
         'paper': paper.key,
+        'bgColor': backgroundColorArgb,
       };
 
   static FloatingDrawingItem? fromBlock(String id, Map<String, dynamic> map) {
     final w = ((map['w'] as num?)?.toDouble() ?? 360.0)
-        .clamp(120.0, kUnifiedLandscapeWidth - 24.0);
-    final h = ((map['h'] as num?)?.toDouble() ?? 260.0).clamp(90.0, 1200.0);
+        .clamp(120.0, kUnifiedLandscapeWidth * 2.0);
+    final h = ((map['h'] as num?)?.toDouble() ?? 260.0).clamp(90.0, 1600.0);
     final strokes = <InkStroke>[];
     for (final raw in map['ink'] as List? ?? const []) {
       if (raw is Map) {
@@ -393,14 +399,14 @@ class FloatingDrawingItem {
     }
     return FloatingDrawingItem(
       id: id,
-      x: ((map['x'] as num?)?.toDouble() ?? 40.0)
-          .clamp(0.0, kUnifiedLandscapeWidth - 48.0),
-      y: ((map['y'] as num?)?.toDouble() ?? 160.0).clamp(0.0, 24000.0),
+      x: ((map['x'] as num?)?.toDouble() ?? 40.0).clamp(-4000.0, 6000.0),
+      y: ((map['y'] as num?)?.toDouble() ?? 160.0).clamp(-4000.0, 24000.0),
       width: w,
       height: h,
       zIndex: (map['zIndex'] as num?)?.toInt() ?? 0,
       locked: map['locked'] == true,
       paper: DrawingPaperStyle.fromKey(map['paper']),
+      backgroundColorArgb: (map['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
       strokes: List.unmodifiable(strokes),
     );
   }

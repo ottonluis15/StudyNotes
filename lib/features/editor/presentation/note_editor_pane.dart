@@ -100,9 +100,16 @@ class _LivePageRuntime {
 class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     with WidgetsBindingObserver {
   static const Uuid _uuid = Uuid();
+  static double _scale2D(Matrix4 m) => math.sqrt(
+        m.storage[0] * m.storage[0] + m.storage[1] * m.storage[1],
+      );
+
   static const double _minZoomScale = 0.20;
   static const double _maxZoomScale = 4.0;
   static const double _pageGap = 28.0;
+  static const double _deskMarginX = 2400.0;
+  static const double _deskMarginTop = 1200.0;
+  static const double _deskMarginBottom = 1600.0;
 
   final List<_LivePageRuntime> _pages = [];
   bool _syncingBrushSettings = false;
@@ -292,7 +299,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   }
 
   void _onViewportChanged() {
-    final nextScale = _viewportController.value.getMaxScaleOnAxis();
+    final nextScale = _scale2D(_viewportController.value);
     if ((nextScale - _currentScale).abs() > 0.01 && mounted) {
       setState(() => _currentScale = nextScale);
     }
@@ -561,22 +568,23 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       }
       final activeW = _canvasState.pageConfigAt(index).pageWidth;
       if (scaledW <= _lastViewportWidth) {
-        dx = (_lastViewportWidth - scaledW) / 2.0;
+        dx = (_lastViewportWidth - scaledW) / 2.0 - _deskMarginX * scale;
       } else {
-        dx = (_lastViewportWidth - activeW * scale) / 2.0 - pageLeft * scale;
+        dx = (_lastViewportWidth - activeW * scale) / 2.0 -
+            (_deskMarginX + pageLeft) * scale;
       }
-      dy = 12.0;
+      dy = 12.0 - _deskMarginTop * scale;
     } else {
       var pageTop = 0.0;
       for (var i = 0; i < index; i++) {
         pageTop += _canvasState.pageConfigAt(i).pageHeight + _pageGap;
       }
-      dx = (_lastViewportWidth - scaledW) / 2.0;
-      dy = 12.0 - pageTop * scale;
+      dx = (_lastViewportWidth - scaledW) / 2.0 - _deskMarginX * scale;
+      dy = 12.0 - (_deskMarginTop + pageTop) * scale;
     }
     final matrix = Matrix4.identity()
       ..translateByDouble(dx, dy, 0.0, 1.0)
-      ..scaleByDouble(scale, scale, 1.0, 1.0);
+      ..scaleByDouble(scale, scale, scale, 1.0);
     _viewportController.value = matrix;
     if ((_currentScale - scale).abs() > 0.001 && mounted) {
       setState(() => _currentScale = scale);
@@ -819,8 +827,9 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   /// Calcula posição vertical aproximada visível no viewport para soltar novas imagens.
   double _visibleTopY() {
     final ty = _viewportController.value.getTranslation().y;
-    final scale = math.max(0.25, _currentScale);
-    return ((-ty / scale) + 140).clamp(120.0, _activePageConfig.pageHeight - 240);
+    final scale = math.max(_minZoomScale, _currentScale);
+    return ((-ty / scale) - _deskMarginTop + 140)
+        .clamp(120.0, _activePageConfig.pageHeight - 240);
   }
 
   Future<void> _insertFloatingImage(
@@ -892,6 +901,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   void _insertFloatingDrawing({
     bool openImmediately = false,
     DrawingPaperStyle paper = DrawingPaperStyle.blank,
+    int backgroundColorArgb = 0xFFFFFFFF,
     List<InkStroke> strokes = const [],
   }) {
     final currentDrawings = _activeFloatingDrawings;
@@ -909,6 +919,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       height: targetH,
       zIndex: maxZ + 1,
       paper: paper,
+      backgroundColorArgb: backgroundColorArgb,
       strokes: List.unmodifiable(strokes),
     );
     _onFloatingDrawingsChanged([...currentDrawings, item]);
@@ -935,7 +946,13 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       }
     }
     final paper = DrawingPaperStyle.fromKey(node.attributes['paper']);
-    _insertFloatingDrawing(paper: paper, strokes: strokes);
+    final bgColor =
+        (node.attributes['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF;
+    _insertFloatingDrawing(
+      paper: paper,
+      backgroundColorArgb: bgColor,
+      strokes: strokes,
+    );
     final editor = _editorState;
     if (editor == null || editor.isDisposed) return;
     final tx = editor.transaction;
@@ -1107,24 +1124,28 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final contentSize = _layoutContentSize();
     final scaledW = contentSize.width * scale;
     final scaledH = contentSize.height * scale;
-    final dx = (viewportWidth - scaledW) / 2.0;
+    final dx = (viewportWidth - scaledW) / 2.0 - _deskMarginX * scale;
     final currentTy = _viewportController.value.getTranslation().y;
     final double dy;
     if (viewportHeight > 0 && scaledH <= viewportHeight - 24.0) {
-      dy = (viewportHeight - scaledH) / 2.0;
+      dy = (viewportHeight - scaledH) / 2.0 - _deskMarginTop * scale;
     } else if (resetTop) {
-      dy = 12.0;
+      dy = 12.0 - _deskMarginTop * scale;
     } else {
+      final maxTy = 12.0 - _deskMarginTop * scale;
       final minTy = viewportHeight > 0
-          ? math.min(12.0, viewportHeight - scaledH - 24.0)
-          : -scaledH + 180.0;
-      dy = (currentTy > 32.0 || currentTy < minTy)
-          ? 12.0
-          : currentTy.clamp(minTy, 12.0).toDouble();
+          ? math.min(
+              maxTy,
+              viewportHeight - scaledH - 24.0 - _deskMarginTop * scale,
+            )
+          : -scaledH + 180.0 - _deskMarginTop * scale;
+      dy = (currentTy > maxTy + 20.0 || currentTy < minTy)
+          ? maxTy
+          : currentTy.clamp(minTy, maxTy).toDouble();
     }
     final matrix = Matrix4.identity()
       ..translateByDouble(dx, dy, 0.0, 1.0)
-      ..scaleByDouble(scale, scale, 1.0, 1.0);
+      ..scaleByDouble(scale, scale, scale, 1.0);
     _viewportController.value = matrix;
     if ((_currentScale - scale).abs() > 0.001 && mounted) {
       setState(() => _currentScale = scale);
@@ -1136,39 +1157,28 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
   void _zoomBy(double factor, double viewportWidth, [double? viewportHeight]) {
     if (viewportWidth <= 0) return;
     final vh = viewportHeight ?? _lastViewportHeight;
-    final oldScale = _viewportController.value.getMaxScaleOnAxis();
+    final oldScale = _scale2D(_viewportController.value);
     final nextScale = (oldScale * factor)
         .clamp(_minZoomScale, _maxZoomScale)
         .toDouble();
     final currentTx = _viewportController.value.getTranslation();
-    final contentSize = _layoutContentSize();
-    final scaledW = contentSize.width * nextScale;
-    final scaledH = contentSize.height * nextScale;
 
-    final double nextX;
-    if (scaledW <= viewportWidth) {
-      nextX = (viewportWidth - scaledW) / 2.0;
-    } else {
-      final centerX = viewportWidth / 2.0;
-      final sceneX = (centerX - currentTx.x) / oldScale;
-      nextX = centerX - sceneX * nextScale;
-    }
+    final centerX = viewportWidth / 2.0;
+    final sceneX = (centerX - currentTx.x) / oldScale;
+    final nextX = centerX - sceneX * nextScale;
 
     final double nextY;
-    if (vh > 0 && scaledH <= vh - 24.0) {
-      nextY = (vh - scaledH) / 2.0;
-    } else if (vh > 0) {
+    if (vh > 0) {
       final centerY = vh / 2.0;
       final sceneY = (centerY - currentTx.y) / oldScale;
-      final minY = math.min(12.0, vh - scaledH - 24.0);
-      nextY = (centerY - sceneY * nextScale).clamp(minY, 40.0).toDouble();
+      nextY = centerY - sceneY * nextScale;
     } else {
       nextY = currentTx.y;
     }
 
     final matrix = Matrix4.identity()
       ..translateByDouble(nextX, nextY, 0.0, 1.0)
-      ..scaleByDouble(nextScale, nextScale, 1.0, 1.0);
+      ..scaleByDouble(nextScale, nextScale, nextScale, 1.0);
     _viewportController.value = matrix;
     if (mounted) {
       setState(() => _currentScale = nextScale);
@@ -1192,25 +1202,21 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     }
     final m = _viewportController.value.clone();
     final t = m.getTranslation();
-    final scale = m.getMaxScaleOnAxis();
+    final scale = _scale2D(m);
     final contentSize = _layoutContentSize();
-    final scaledH = contentSize.height * scale;
-    final scaledW = contentSize.width * scale;
+    final totalDeskW = (contentSize.width + _deskMarginX * 2) * scale;
+    final totalDeskH =
+        (contentSize.height + _deskMarginTop + _deskMarginBottom) * scale;
     final shift = HardwareKeyboard.instance.isShiftPressed;
     final dxDelta = shift ? event.scrollDelta.dy : event.scrollDelta.dx;
     final dyDelta = shift ? 0.0 : event.scrollDelta.dy;
 
     final minY = viewportHeight > 0
-        ? math.min(12.0, viewportHeight - scaledH - 60.0)
-        : -scaledH + 180.0;
+        ? math.min(40.0, viewportHeight - totalDeskH)
+        : -totalDeskH + 180.0;
     final nextY = (t.y - dyDelta).clamp(minY, 40.0).toDouble();
-    final double nextX;
-    if (scaledW <= viewportWidth) {
-      nextX = (viewportWidth - scaledW) / 2.0;
-    } else {
-      final minX = viewportWidth - scaledW - 60.0;
-      nextX = (t.x - dxDelta).clamp(minX, 60.0).toDouble();
-    }
+    final minX = math.min(60.0, viewportWidth - totalDeskW);
+    final nextX = (t.x - dxDelta).clamp(minX, 60.0).toDouble();
     m.setTranslationRaw(nextX, nextY, 0);
     _viewportController.value = m;
   }
@@ -1397,7 +1403,6 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final editorState = runtime.editorState;
     final pageConfig = _canvasState.pageConfigAt(pageIndex);
     final floatingImages = _canvasState.floatingImagesAt(pageIndex);
-    final floatingDrawings = _canvasState.floatingDrawingsAt(pageIndex);
     final isDarkPaper = pageConfig.isDarkBackground(theme.colorScheme.surface);
     final pageTheme = isDarkPaper ? AppTheme.dark() : AppTheme.light();
     final pageWidth = pageConfig.pageWidth;
@@ -1672,32 +1677,6 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
               },
               onChanged: (next) =>
                   _onFloatingImagesChanged(next, pageIndex: pageIndex),
-              onRequestHeight: (h) =>
-                  _expandPageHeight(h, pageIndex: pageIndex),
-            ),
-            // Camada 3b: Caixas de desenho livres (móveis e redimensionáveis)
-            FloatingDrawingLayer(
-              items: floatingDrawings,
-              mode: _mode,
-              pageWidth: pageWidth,
-              pageHeight: pageHeight,
-              selectedId: isActive ? _selectedFloatingDrawingId : null,
-              isCompact: isCompact,
-              autoOpenId: isActive ? _autoOpenDrawingId : null,
-              onAutoOpened: () {
-                if (mounted && _autoOpenDrawingId != null) {
-                  setState(() => _autoOpenDrawingId = null);
-                }
-              },
-              onSelect: (id) {
-                setState(() {
-                  _activePageIndex = pageIndex;
-                  _selectedFloatingDrawingId = id;
-                  if (id != null) _selectedFloatingImageId = null;
-                });
-              },
-              onChanged: (next) =>
-                  _onFloatingDrawingsChanged(next, pageIndex: pageIndex),
               onRequestHeight: (h) =>
                   _expandPageHeight(h, pageIndex: pageIndex),
             ),
@@ -2103,6 +2082,47 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                     );
                   }
 
+                  final contentSize = _layoutContentSize();
+                  final visibleDrawLayers =
+                      <({int pageIndex, Offset offset})>[];
+                  if (_pageLayoutMode == PageLayoutMode.single ||
+                      _pages.length == 1) {
+                    visibleDrawLayers.add((
+                      pageIndex: _activePageIndex,
+                      offset: Offset.zero,
+                    ));
+                  } else if (_pageLayoutMode == PageLayoutMode.sideBySide) {
+                    var xCursor = 0.0;
+                    for (var i = 0; i < _pages.length; i++) {
+                      visibleDrawLayers.add((
+                        pageIndex: i,
+                        offset: Offset(xCursor, 0.0),
+                      ));
+                      xCursor +=
+                          _canvasState.pageConfigAt(i).pageWidth + _pageGap;
+                    }
+                  } else {
+                    var yCursor = 0.0;
+                    for (var i = 0; i < _pages.length; i++) {
+                      visibleDrawLayers.add((
+                        pageIndex: i,
+                        offset: Offset(0.0, yCursor),
+                      ));
+                      yCursor +=
+                          _canvasState.pageConfigAt(i).pageHeight + _pageGap;
+                    }
+                  }
+                  // Desenha a folha ativa por último para manter suas alças acima.
+                  visibleDrawLayers.sort((a, b) {
+                    final aActive = a.pageIndex == _activePageIndex ? 1 : 0;
+                    final bActive = b.pageIndex == _activePageIndex ? 1 : 0;
+                    return aActive.compareTo(bActive);
+                  });
+
+                  final deskWidth = contentSize.width + _deskMarginX * 2;
+                  final deskHeight =
+                      contentSize.height + _deskMarginTop + _deskMarginBottom;
+
                   return media.dropArea(
                     Stack(
                       children: [
@@ -2111,10 +2131,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                           constrained: false,
                           minScale: _minZoomScale,
                           maxScale: _maxZoomScale,
-                          boundaryMargin: EdgeInsets.symmetric(
-                            horizontal: math.max(vw, 1400.0),
-                            vertical: math.max(vh, 1000.0),
-                          ),
+                          boundaryMargin: const EdgeInsets.all(double.infinity),
                           panEnabled: _mode != CanvasEditorMode.draw ||
                               !inkController.drawWithFinger,
                           scaleEnabled: true,
@@ -2129,9 +2146,84 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                                 );
                               }
                             },
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 120),
-                              child: pagesContent,
+                            child: SizedBox(
+                              width: deskWidth,
+                              height: deskHeight,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Positioned(
+                                    left: _deskMarginX,
+                                    top: _deskMarginTop,
+                                    child: pagesContent,
+                                  ),
+                                  // Mesa livre: caixas de desenho funcionam em
+                                  // qualquer posição, inclusive fora da folha.
+                                  for (final entry in visibleDrawLayers)
+                                    Positioned.fill(
+                                      child: FloatingDrawingLayer(
+                                        items: _canvasState.floatingDrawingsAt(
+                                          entry.pageIndex,
+                                        ),
+                                        mode: _mode,
+                                        pageWidth: _canvasState
+                                            .pageConfigAt(entry.pageIndex)
+                                            .pageWidth,
+                                        pageHeight: _canvasState
+                                            .pageConfigAt(entry.pageIndex)
+                                            .pageHeight,
+                                        originOffset: Offset(
+                                          _deskMarginX + entry.offset.dx,
+                                          _deskMarginTop + entry.offset.dy,
+                                        ),
+                                        minX: -_deskMarginX + 32.0,
+                                        maxX: contentSize.width +
+                                            _deskMarginX -
+                                            180.0,
+                                        minY: -_deskMarginTop + 64.0,
+                                        maxY: contentSize.height +
+                                            _deskMarginBottom -
+                                            160.0,
+                                        selectedId:
+                                            entry.pageIndex == _activePageIndex
+                                                ? _selectedFloatingDrawingId
+                                                : null,
+                                        isCompact: isCompact,
+                                        autoOpenId:
+                                            entry.pageIndex == _activePageIndex
+                                                ? _autoOpenDrawingId
+                                                : null,
+                                        onAutoOpened: () {
+                                          if (mounted &&
+                                              _autoOpenDrawingId != null) {
+                                            setState(
+                                              () => _autoOpenDrawingId = null,
+                                            );
+                                          }
+                                        },
+                                        onSelect: (id) {
+                                          setState(() {
+                                            _activePageIndex = entry.pageIndex;
+                                            _selectedFloatingDrawingId = id;
+                                            if (id != null) {
+                                              _selectedFloatingImageId = null;
+                                            }
+                                          });
+                                        },
+                                        onChanged: (next) =>
+                                            _onFloatingDrawingsChanged(
+                                          next,
+                                          pageIndex: entry.pageIndex,
+                                        ),
+                                        onRequestHeight: (h) =>
+                                            _expandPageHeight(
+                                          h,
+                                          pageIndex: entry.pageIndex,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -2728,7 +2820,7 @@ class _ZoomPill extends StatelessWidget {
             constraints: BoxConstraints(minWidth: btnW, minHeight: btnH),
             padding: EdgeInsets.zero,
             icon: const Icon(LucideIcons.zoomOut, size: 15),
-            onPressed: onZoomOut,
+            onPressed: scale <= 0.205 ? null : onZoomOut,
           ),
           TextButton(
             style: TextButton.styleFrom(
@@ -2750,7 +2842,7 @@ class _ZoomPill extends StatelessWidget {
             constraints: BoxConstraints(minWidth: btnW, minHeight: btnH),
             padding: EdgeInsets.zero,
             icon: const Icon(LucideIcons.zoomIn, size: 15),
-            onPressed: onZoomIn,
+            onPressed: scale >= 3.995 ? null : onZoomIn,
           ),
           SizedBox(
             height: 18,

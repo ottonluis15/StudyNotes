@@ -96,6 +96,9 @@ class _DrawingBlockState extends State<_DrawingBlock> {
   DrawingPaperStyle get _paper =>
       DrawingPaperStyle.fromKey(widget.node.attributes['paper']);
 
+  int get _bgColorArgb =>
+      (widget.node.attributes['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF;
+
   void _refresh() {
     final attrs = widget.node.attributes;
     final current = attrs['inkRevision'] as String?;
@@ -135,6 +138,15 @@ class _DrawingBlockState extends State<_DrawingBlock> {
     setState(() {});
   }
 
+  void _setBgColor(int argb) {
+    final editor = widget.editor;
+    if (editor.isDisposed || !mounted) return;
+    final tx = editor.transaction
+      ..updateNode(widget.node, {'bgColor': argb});
+    unawaited(editor.apply(tx, skipHistoryDebounce: true));
+    setState(() {});
+  }
+
   Future<void> _edit() async {
     _refresh();
     if (!widget.editor.isDisposed) {
@@ -147,9 +159,11 @@ class _DrawingBlockState extends State<_DrawingBlock> {
       builder: (_) => DrawingPad(
         initial: _strokes,
         initialPaper: _paper,
+        initialBackgroundColorArgb: _bgColorArgb,
         initialDrawWithFinger: isCompact,
         onChanged: _commitStrokes,
         onPaperChanged: _setPaper,
+        onBackgroundColorChanged: _setBgColor,
       ),
     );
   }
@@ -350,6 +364,7 @@ class _DrawingBlockState extends State<_DrawingBlock> {
                               painter: InkPagePainter(
                                 visibleStrokes,
                                 paper: _paper,
+                                backgroundColorArgb: _bgColorArgb,
                               ),
                             ),
                           ),

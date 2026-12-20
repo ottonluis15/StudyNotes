@@ -23,6 +23,11 @@ class FloatingDrawingLayer extends StatefulWidget {
     required this.isCompact,
     required this.onSelect,
     required this.onChanged,
+    this.originOffset = Offset.zero,
+    this.minX = -4000.0,
+    this.maxX = 6000.0,
+    this.minY = -4000.0,
+    this.maxY = 24000.0,
     this.onRequestHeight,
     this.autoOpenId,
     this.onAutoOpened,
@@ -36,6 +41,11 @@ class FloatingDrawingLayer extends StatefulWidget {
   final bool isCompact;
   final ValueChanged<String?> onSelect;
   final ValueChanged<List<FloatingDrawingItem>> onChanged;
+  final Offset originOffset;
+  final double minX;
+  final double maxX;
+  final double minY;
+  final double maxY;
   final ValueChanged<double>? onRequestHeight;
   final String? autoOpenId;
   final VoidCallback? onAutoOpened;
@@ -83,7 +93,9 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
     ];
     setState(() => _draft = null);
     widget.onChanged(next);
-    if (updated.y + updated.height + 120 > widget.pageHeight) {
+    final overlapsPageX =
+        updated.x + updated.width > 0 && updated.x < widget.pageWidth;
+    if (overlapsPageX && updated.y + updated.height + 120 > widget.pageHeight) {
       widget.onRequestHeight?.call(updated.y + updated.height + 240);
     }
   }
@@ -98,6 +110,7 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
     _editorOpen = true;
     var latestStrokes = item.strokes;
     var latestPaper = item.paper;
+    var latestBgColor = item.backgroundColorArgb;
     try {
       FocusManager.instance.primaryFocus?.unfocus();
       await showDialog<void>(
@@ -106,18 +119,43 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
         builder: (_) => DrawingPad(
           initial: latestStrokes,
           initialPaper: latestPaper,
+          initialBackgroundColorArgb: latestBgColor,
           initialDrawWithFinger: widget.isCompact,
           onChanged: (next) {
             latestStrokes = List.unmodifiable(next);
             final current =
                 widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
-            _commitItem(current.copyWith(strokes: latestStrokes, paper: latestPaper));
+            _commitItem(
+              current.copyWith(
+                strokes: latestStrokes,
+                paper: latestPaper,
+                backgroundColorArgb: latestBgColor,
+              ),
+            );
           },
           onPaperChanged: (paper) {
             latestPaper = paper;
             final current =
                 widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
-            _commitItem(current.copyWith(strokes: latestStrokes, paper: latestPaper));
+            _commitItem(
+              current.copyWith(
+                strokes: latestStrokes,
+                paper: latestPaper,
+                backgroundColorArgb: latestBgColor,
+              ),
+            );
+          },
+          onBackgroundColorChanged: (argb) {
+            latestBgColor = argb;
+            final current =
+                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
+            _commitItem(
+              current.copyWith(
+                strokes: latestStrokes,
+                paper: latestPaper,
+                backgroundColorArgb: latestBgColor,
+              ),
+            );
           },
         ),
       );
@@ -157,8 +195,8 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
     final selected = widget.selectedId == item.id;
 
     return Positioned(
-      left: item.x - _handlePad,
-      top: item.y - _topBarHeight - _handlePad,
+      left: widget.originOffset.dx + item.x - _handlePad,
+      top: widget.originOffset.dy + item.y - _topBarHeight - _handlePad,
       width: item.width + _handlePad * 2,
       child: _FloatingDrawingNode(
         key: ValueKey('floating-drw-${item.id}'),
@@ -169,6 +207,10 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
         accent: accent,
         mode: widget.mode,
         pageWidth: widget.pageWidth,
+        minX: widget.minX,
+        maxX: widget.maxX,
+        minY: widget.minY,
+        maxY: widget.maxY,
         onTapSelect: () => widget.onSelect(selected ? null : item.id),
         onEdit: () => unawaited(_openPad(item)),
         onToggleLock: () => _commitItem(item.copyWith(locked: !item.locked)),
@@ -190,6 +232,10 @@ class _FloatingDrawingNode extends StatefulWidget {
     required this.accent,
     required this.mode,
     required this.pageWidth,
+    required this.minX,
+    required this.maxX,
+    required this.minY,
+    required this.maxY,
     required this.onTapSelect,
     required this.onEdit,
     required this.onToggleLock,
@@ -205,6 +251,10 @@ class _FloatingDrawingNode extends StatefulWidget {
   final Color accent;
   final CanvasEditorMode mode;
   final double pageWidth;
+  final double minX;
+  final double maxX;
+  final double minY;
+  final double maxY;
   final VoidCallback onTapSelect;
   final VoidCallback onEdit;
   final VoidCallback onToggleLock;
@@ -225,7 +275,11 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize || box.size.width == 0) return 1.0;
     final transform = box.getTransformTo(null);
-    return math.max(0.2, transform.getMaxScaleOnAxis());
+    final s = math.sqrt(
+      transform.storage[0] * transform.storage[0] +
+          transform.storage[1] * transform.storage[1],
+    );
+    return math.max(0.2, s);
   }
 
   void _startMove(DragStartDetails details) {
@@ -241,10 +295,10 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
     if (origin == null || origin.locked) return;
     final safeScale = _currentVisualScale();
     final delta = (details.globalPosition - _pointerStartGlobal) / safeScale;
-    final nextX = (origin.x + delta.dx)
-        .clamp(0.0, math.max(0.0, widget.pageWidth - 48.0))
-        .toDouble();
-    final nextY = (origin.y + delta.dy).clamp(32.0, 23000.0).toDouble();
+    final nextX =
+        (origin.x + delta.dx).clamp(widget.minX, widget.maxX).toDouble();
+    final nextY =
+        (origin.y + delta.dy).clamp(widget.minY, widget.maxY).toDouble();
     final updated = origin.copyWith(x: nextX, y: nextY);
     _latestDraft = updated;
     widget.onPreviewChange(updated);
@@ -268,16 +322,18 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
     final delta = (details.globalPosition - _pointerStartGlobal) / safeScale;
     final dx = left ? -delta.dx : delta.dx;
     final dy = top ? -delta.dy : delta.dy;
-    final maxW = math.max(160.0, widget.pageWidth - 24.0);
+    final maxW = math.max(160.0, widget.pageWidth * 2.0);
     final nextW = (origin.width + dx).clamp(160.0, maxW).toDouble();
-    final nextH = (origin.height + dy).clamp(120.0, 1200.0).toDouble();
+    final nextH = (origin.height + dy).clamp(120.0, 1600.0).toDouble();
     final nextX = left
         ? (origin.x + (origin.width - nextW))
-            .clamp(0.0, math.max(0.0, widget.pageWidth - 48.0))
+            .clamp(widget.minX, widget.maxX)
             .toDouble()
         : origin.x;
     final nextY = top
-        ? (origin.y + (origin.height - nextH)).clamp(32.0, 23000.0).toDouble()
+        ? (origin.y + (origin.height - nextH))
+            .clamp(widget.minY, widget.maxY)
+            .toDouble()
         : origin.y;
     final updated =
         origin.copyWith(x: nextX, y: nextY, width: nextW, height: nextH);
@@ -316,7 +372,7 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
             height: widget.topBarHeight + item.height,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Color(item.backgroundColorArgb),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
                   color: borderColor,
@@ -462,13 +518,14 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
                             ? _endDrag
                             : null,
                         child: ColoredBox(
-                          color: Colors.white,
+                          color: Color(item.backgroundColorArgb),
                           child: ClipRect(
                             child: CustomPaint(
                               size: Size.infinite,
                               painter: InkPagePainter(
                                 item.strokes,
                                 paper: item.paper,
+                                backgroundColorArgb: item.backgroundColorArgb,
                               ),
                             ),
                           ),

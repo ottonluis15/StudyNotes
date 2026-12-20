@@ -1,25 +1,22 @@
+import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryMouseButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../application/pen_input.dart';
+import '../../../../core/layout/breakpoints.dart';
 import '../../domain/ink_stroke.dart';
+import '../../domain/note_page_config.dart';
+import '../canvas/ink_floating_toolbar.dart';
+import '../canvas/page_ink_layer.dart';
+import 'drawing_background_picker.dart';
 
-enum InkTool { pen, marker, eraser, select, ruler }
-
-const _tools = {
-  InkTool.pen: ('Caneta', Icons.edit_outlined),
-  InkTool.marker: ('Marca-texto', Icons.border_color_outlined),
-  InkTool.eraser: ('Borracha', Icons.auto_fix_normal),
-  InkTool.select: ('Selecionar e mover', Icons.select_all),
-  InkTool.ruler: ('Régua', Icons.straighten),
-};
-
-/// Lousa de escrita à mão e desenho com baixa latência: separa traços fixos
-/// (`RepaintBoundary` + [InkPagePainter]) da camada ativa repintada via
-/// [ValueNotifier] sem reconstruir a árvore de widgets durante o movimento.
+/// Tela cheia de desenho unificada com o mesmo motor completo do modo
+/// "Desenhar sobre a folha" (pincéis, tinteiro, lápis, marca-texto, balde
+/// vetorial, borrachas de traço e precisão, seleção, régua, estabilizador,
+/// formas inteligentes, opacidade, paleta, papel e cor de fundo livre).
 class DrawingPad extends StatefulWidget {
   const DrawingPad({
     super.key,
@@ -27,6 +24,8 @@ class DrawingPad extends StatefulWidget {
     required this.onChanged,
     this.initialPaper = DrawingPaperStyle.blank,
     this.onPaperChanged,
+    this.initialBackgroundColorArgb = 0xFFFFFFFF,
+    this.onBackgroundColorChanged,
     this.initialDrawWithFinger = false,
   });
 
@@ -34,6 +33,8 @@ class DrawingPad extends StatefulWidget {
   final ValueChanged<List<InkStroke>> onChanged;
   final DrawingPaperStyle initialPaper;
   final ValueChanged<DrawingPaperStyle>? onPaperChanged;
+  final int initialBackgroundColorArgb;
+  final ValueChanged<int>? onBackgroundColorChanged;
   final bool initialDrawWithFinger;
 
   @override
@@ -41,16 +42,17 @@ class DrawingPad extends StatefulWidget {
 }
 
 class _DrawingPadState extends State<DrawingPad> {
-  static const int _maxHistory = 60;
-  static const Duration _palmGraceWindow = Duration(milliseconds: 500);
+  static const double _minPadZoom = 0.20;
+  static const double _maxPadZoom = 4.0;
 
-  late List<InkStroke> strokes = List.unmodifiable(widget.initial);
+  late final PageInkController _controller;
   late DrawingPaperStyle _paper = widget.initialPaper;
-  final List<List<InkStroke>> undo = [];
-  final List<List<InkStroke>> redo = [];
-  final ValueNotifier<int> _liveTick = ValueNotifier<int>(0);
+  late int _backgroundColorArgb = widget.initialBackgroundColorArgb;
+
   final TransformationController _viewCtrl = TransformationController();
   double _zoomScale = 1.0;
+  Size _lastViewport = const Size(800, 500);
+
   final Set<int> _activeTouchPointers = {};
   final Set<int> _activePenPointers = {};
   bool _lastCanPan = false;
@@ -61,11 +63,10 @@ class _DrawingPadState extends State<DrawingPad> {
 
   bool get _canPan =>
       _canScale ||
-      (_zoomScale > 1.01 &&
-          !finger &&
+      ((_zoomScale - 1.0).abs() > 0.01 &&
+          !_controller.drawWithFinger &&
           _activeTouchPointers.length == 1 &&
-          _activePenPointers.isEmpty &&
-          pointer == null);
+          _activePenPointers.isEmpty);
 
   void _syncCanPan() {
     final nextPan = _canPan;
@@ -78,59 +79,52 @@ class _DrawingPadState extends State<DrawingPad> {
     }
   }
 
-  InkTool tool = InkTool.pen;
-  InkTool gestureTool = InkTool.pen;
-  int color = 0xff1d2535;
-  double width = 5;
-  late bool finger = widget.initialDrawWithFinger;
-  bool activePen = false;
-  int? pointer;
-  Duration? lastPen;
-
-  List<InkPoint> draft = [];
-  Path live = Path();
-  Offset start = Offset.zero;
-  Offset last = Offset.zero;
-  Offset translation = Offset.zero;
-  Offset? _hoverPos;
-  bool _hoverEraser = false;
-  bool moving = false;
-  Set<String> selected = {};
-  Set<String> erased = {};
-  Rect? marquee;
-
-  List<InkStroke> _cachedFixed = const [];
-  List<InkStroke>? _cachedSource;
-  int _cachedErasedCount = -1;
-  bool _cachedMoving = false;
-  Set<String> _cachedSelected = const {};
-
   @override
   void initState() {
     super.initState();
+    _controller = PageInkController(
+      initialStrokes: widget.initial,
+      drawWithFinger: widget.initialDrawWithFinger,
+    )..onStrokesCommitted = (next) => widget.onChanged(next);
     _viewCtrl.addListener(_onZoomChanged);
   }
 
+  @override
+  void dispose() {
+    _viewCtrl.removeListener(_onZoomChanged);
+    _viewCtrl.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  static double _scale2D(Matrix4 m) => math.sqrt(
+        m.storage[0] * m.storage[0] + m.storage[1] * m.storage[1],
+      );
+
   void _onZoomChanged() {
-    final s = _viewCtrl.value.getMaxScaleOnAxis();
+    final s = _scale2D(_viewCtrl.value);
     if ((s - _zoomScale).abs() > 0.01 && mounted) {
       setState(() => _zoomScale = s);
     }
   }
 
   void _setPadZoom(double targetScale, Size viewport) {
-    final clamped = targetScale.clamp(0.5, 4.0).toDouble();
-    final oldScale = math.max(0.5, _viewCtrl.value.getMaxScaleOnAxis());
+    final clamped = targetScale.clamp(_minPadZoom, _maxPadZoom).toDouble();
+    if ((clamped - 1.0).abs() < 0.001) {
+      _resetPadZoom();
+      return;
+    }
+    final oldScale = math.max(_minPadZoom, _scale2D(_viewCtrl.value));
     final tx = _viewCtrl.value.getTranslation();
     final cx = viewport.width / 2.0;
     final cy = viewport.height / 2.0;
     final sceneX = (cx - tx.x) / oldScale;
     final sceneY = (cy - tx.y) / oldScale;
-    final nextX = clamped <= 1.001 ? 0.0 : cx - sceneX * clamped;
-    final nextY = clamped <= 1.001 ? 0.0 : cy - sceneY * clamped;
+    final nextX = cx - sceneX * clamped;
+    final nextY = cy - sceneY * clamped;
     _viewCtrl.value = Matrix4.identity()
       ..translateByDouble(nextX, nextY, 0.0, 1.0)
-      ..scaleByDouble(clamped, clamped, 1.0, 1.0);
+      ..scaleByDouble(clamped, clamped, clamped, 1.0);
     if (mounted) {
       setState(() => _zoomScale = clamped);
     }
@@ -143,324 +137,59 @@ class _DrawingPadState extends State<DrawingPad> {
     }
   }
 
-  @override
-  void dispose() {
-    _viewCtrl.removeListener(_onZoomChanged);
-    _viewCtrl.dispose();
-    _liveTick.dispose();
-    super.dispose();
-  }
-
-  void _bumpLive() => _liveTick.value++;
-
-  List<InkStroke> _fixedStrokes() {
-    final sameSource = identical(_cachedSource, strokes) &&
-        _cachedErasedCount == erased.length &&
-        _cachedMoving == moving &&
-        identical(_cachedSelected, selected);
-    if (sameSource) return _cachedFixed;
-
-    _cachedSource = strokes;
-    _cachedErasedCount = erased.length;
-    _cachedMoving = moving;
-    _cachedSelected = selected;
-    _cachedFixed = erased.isEmpty && !moving
-        ? strokes
-        : strokes
-            .where(
-              (s) =>
-                  !erased.contains(s.id) &&
-                  !(moving && selected.contains(s.id)),
-            )
-            .toList(growable: false);
-    return _cachedFixed;
-  }
-
-  void resetGesture() {
-    pointer = null;
-    activePen = false;
-    draft = [];
-    live = Path();
-    marquee = null;
-    translation = Offset.zero;
-    moving = false;
-    erased = {};
-    _bumpLive();
-  }
-
-  void commit(List<InkStroke> next) {
-    undo.add(strokes);
-    if (undo.length > _maxHistory) undo.removeAt(0);
-    redo.clear();
-    strokes = List.unmodifiable(next);
-    widget.onChanged(strokes);
-  }
-
-  void history(bool backwards) {
-    final from = backwards ? undo : redo;
-    final to = backwards ? redo : undo;
-    if (from.isEmpty || pointer != null) return;
-    setState(() {
-      to.add(strokes);
-      strokes = from.removeLast();
-      selected = {};
-      _bumpLive();
-    });
-    widget.onChanged(strokes);
-  }
-
-  void _deleteSelection() {
-    if (selected.isEmpty || pointer != null) return;
-    setState(() {
-      commit(strokes.where((s) => !selected.contains(s.id)).toList());
-      selected = {};
-      _bumpLive();
-    });
-  }
-
-  void _duplicateSelection() {
-    if (selected.isEmpty || pointer != null) return;
-    setState(() {
-      final clones = <InkStroke>[];
-      final newIds = <String>{};
-      for (final s in strokes) {
-        if (!selected.contains(s.id)) continue;
-        final copy = s.duplicated();
-        clones.add(copy);
-        newIds.add(copy.id);
-      }
-      if (clones.isNotEmpty) {
-        commit([...strokes, ...clones]);
-        selected = newIds;
-        _bumpLive();
-      }
-    });
-  }
-
-  void _applyColor(int nextColor) {
-    setState(() {
-      color = nextColor;
-      if (tool == InkTool.select && selected.isNotEmpty && pointer == null) {
-        final newIds = <String>{};
-        final updated = strokes.map((s) {
-          if (!selected.contains(s.id)) return s;
-          final recolored = s.recolored(nextColor);
-          newIds.add(recolored.id);
-          return recolored;
-        }).toList();
-        commit(updated);
-        selected = newIds;
-        _bumpLive();
-      }
-    });
-  }
-
-  void _applyWidth(double nextWidth) {
-    setState(() {
-      width = nextWidth;
-      if (tool == InkTool.select && selected.isNotEmpty && pointer == null) {
-        final newIds = <String>{};
-        final updated = strokes.map((s) {
-          if (!selected.contains(s.id)) return s;
-          final resized = s.resized(nextWidth);
-          newIds.add(resized.id);
-          return resized;
-        }).toList();
-        commit(updated);
-        selected = newIds;
-        _bumpLive();
-      }
-    });
-  }
-
-  void _clearPage() {
-    if (strokes.isEmpty || pointer != null) return;
-    setState(() {
-      commit(const []);
-      selected = {};
-      _bumpLive();
-    });
-  }
-
-  Rect? get selectedBounds {
-    Rect? box;
-    for (final s in strokes.where((s) => selected.contains(s.id))) {
-      box = box == null ? s.bounds : box.expandToInclude(s.bounds);
-    }
-    return box;
-  }
-
-  Offset position(PointerEvent e, double scale) => Offset(
-        (e.localPosition.dx / scale).clamp(0.0, inkPage.width),
-        (e.localPosition.dy / scale).clamp(0.0, inkPage.height),
-      );
-
-  InkPoint read(PointerEvent e, double scale) =>
-      PenInput.sample(e, position(e, scale), View.of(context).devicePixelRatio)
-          .point;
-
-  void _onHover(PointerHoverEvent e, double scale) {
-    final pos = position(e, scale);
-    final input =
-        PenInput.sample(e, pos, View.of(context).devicePixelRatio);
-    if (input.pen) {
-      // Atualiza a janela de rejeição de palma antes mesmo da ponta tocar na tela.
-      lastPen = e.timeStamp;
-    }
-    _hoverPos = pos;
-    _hoverEraser = input.eraser || tool == InkTool.eraser;
-    _bumpLive();
-  }
-
-  void down(PointerDownEvent e, double scale) {
-    final effectiveScale = scale * _zoomScale;
-    final input = PenInput.sample(
-      e,
-      position(e, scale),
-      View.of(context).devicePixelRatio,
+  void _openBackgroundPicker() {
+    unawaited(
+      showDrawingBackgroundSheet(
+        context,
+        currentPaper: _paper,
+        currentColorArgb: _backgroundColorArgb,
+        onPaperChanged: (style) {
+          if (mounted) setState(() => _paper = style);
+          widget.onPaperChanged?.call(style);
+        },
+        onColorChanged: (argb) {
+          if (mounted) setState(() => _backgroundColorArgb = argb);
+          widget.onBackgroundColorChanged?.call(argb);
+        },
+      ),
     );
-    if (input.pen) {
-      _activePenPointers.add(e.pointer);
-      lastPen = e.timeStamp;
-      if (pointer != null && !activePen) resetGesture();
-      _syncCanPan();
-    } else if (e.kind == PointerDeviceKind.touch) {
+  }
+
+  Future<void> _confirmClear() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Limpar desenhos?'),
+        content: const Text(
+          'Remove todos os traços deste desenho (você ainda poderá desfazer).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Limpar'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) _controller.clearAll();
+  }
+
+  void _trackPointerDown(PointerDownEvent e) {
+    if (e.kind == PointerDeviceKind.touch) {
       _activeTouchPointers.add(e.pointer);
-      // 2+ dedos indicam gesto de pinça/pan: cancela traço acidental em andamento.
-      if (_activeTouchPointers.length >= 2 && _activePenPointers.isEmpty) {
-        if (pointer != null && !activePen) {
-          setState(resetGesture);
-        }
-        _syncCanPan();
-        return;
-      }
       _syncCanPan();
-      if (PenInput.isLikelyPalm(e)) return;
-      if (!finger ||
-          (lastPen != null && (e.timeStamp - lastPen!) < _palmGraceWindow)) {
-        return;
-      }
-    } else if (e.kind != PointerDeviceKind.mouse ||
-        e.buttons != kPrimaryMouseButton) {
-      return;
-    }
-    if (pointer != null) return;
-
-    setState(() {
-      pointer = e.pointer;
-      activePen = input.pen;
-      gestureTool = input.eraser ? InkTool.eraser : tool;
-      start = last = input.point.position;
-      _hoverPos = start;
-      _hoverEraser = gestureTool == InkTool.eraser;
-      if (gestureTool == InkTool.select) {
-        moving =
-            selectedBounds?.inflate(5 / effectiveScale).contains(start) ??
-                false;
-        if (!moving) {
-          selected = {};
-          marquee = Rect.fromPoints(start, start);
-        }
-      } else if (gestureTool == InkTool.eraser) {
-        selected = {};
-        erase(start, start, effectiveScale);
-      } else {
-        selected = {};
-        draft = [input.point];
-        live = Path();
-        InkStroke.append(
-          live,
-          null,
-          input.point,
-          width,
-          gestureTool == InkTool.marker,
-        );
-      }
-      _bumpLive();
-    });
-  }
-
-  bool erase(Offset a, Offset b, double scale) {
-    final before = erased.length;
-    for (final s in strokes) {
-      if (!erased.contains(s.id) && s.touches(a, b, 7 / scale)) {
-        erased.add(s.id);
-      }
-    }
-    return erased.length != before;
-  }
-
-  bool update(InkPoint point, double scale) {
-    var erasedChanged = false;
-    final pos = point.position;
-    _hoverPos = pos;
-
-    if (gestureTool == InkTool.eraser) {
-      erasedChanged = erase(last, pos, scale);
-    } else if (gestureTool == InkTool.select) {
-      if (moving) {
-        final box = selectedBounds!;
-        translation = Offset(
-          (pos.dx - start.dx).clamp(
-            math.min(0.0, -box.left),
-            math.max(0.0, inkPage.width - box.right),
-          ),
-          (pos.dy - start.dy).clamp(
-            math.min(0.0, -box.top),
-            math.max(0.0, inkPage.height - box.bottom),
-          ),
-        );
-      } else {
-        marquee = Rect.fromPoints(start, pos);
-      }
-    } else if (gestureTool == InkTool.ruler) {
-      final snappedPos = InkStroke.snapRulerEnd(
-        draft.first.position,
-        pos,
-        forceSnap: HardwareKeyboard.instance.isShiftPressed,
-      );
-      final snappedPoint = InkPoint(
-        snappedPos,
-        point.pressure,
-        point.tilt,
-        point.orientation,
-      );
-      draft = [draft.first, snappedPoint];
-      live = Path();
-      InkStroke.append(live, null, draft.first, width, false);
-      InkStroke.append(live, draft.first, snappedPoint, width, false);
-    } else if ((pos - last).distanceSquared > 0.015) {
-      InkStroke.append(
-        live,
-        draft.last,
-        point,
-        width,
-        gestureTool == InkTool.marker,
-      );
-      draft.add(point);
-    }
-    last = pos;
-    return erasedChanged;
-  }
-
-  void move(PointerMoveEvent e, double scale) {
-    if (e.pointer != pointer) return;
-    if (!activePen && _activeTouchPointers.length >= 2) {
-      setState(resetGesture);
-      return;
-    }
-    if (activePen) lastPen = e.timeStamp;
-    final p = read(e, scale);
-    final erasedChanged = update(p, scale * _zoomScale);
-    // Evita reconstruir toda a árvore de widgets a 120–240 Hz; repinta só o overlay.
-    if (erasedChanged) {
-      setState(_bumpLive);
-    } else {
-      _bumpLive();
+    } else if (e.kind == PointerDeviceKind.stylus ||
+        e.kind == PointerDeviceKind.invertedStylus) {
+      _activePenPointers.add(e.pointer);
+      _syncCanPan();
     }
   }
 
-  void up(PointerUpEvent e, double scale) {
+  void _trackPointerEnd(PointerEvent e) {
     if (e.kind == PointerDeviceKind.touch) {
       _activeTouchPointers.remove(e.pointer);
       _syncCanPan();
@@ -469,327 +198,188 @@ class _DrawingPadState extends State<DrawingPad> {
       _activePenPointers.remove(e.pointer);
       _syncCanPan();
     }
-    if (e.pointer != pointer) return;
-    if (activePen) lastPen = e.timeStamp;
-    final effectiveScale = scale * _zoomScale;
-    final end = position(e, scale);
-    setState(() {
-      if (end != last) {
-        final p = draft.isEmpty ? read(e, scale) : draft.last;
-        update(
-          InkPoint(end, p.pressure, p.tilt, p.orientation),
-          effectiveScale,
-        );
-      }
-      if (gestureTool == InkTool.eraser) {
-        if (erased.isNotEmpty) {
-          commit(strokes.where((s) => !erased.contains(s.id)).toList());
-        }
-      } else if (gestureTool == InkTool.select) {
-        if (moving && translation != Offset.zero) {
-          final ids = <String>{};
-          final moved = strokes.map((s) {
-            if (!selected.contains(s.id)) return s;
-            final next = s.moved(translation);
-            ids.add(next.id);
-            return next;
-          }).toList();
-          commit(moved);
-          selected = ids;
-        } else if (!moving) {
-          if ((last - start).distance * effectiveScale < 5) {
-            final hit = strokes.reversed
-                .where((s) => s.touches(last, last, 5 / effectiveScale))
-                .firstOrNull;
-            selected = {if (hit != null) hit.id};
-          } else {
-            selected = {
-              for (final s in strokes)
-                if (s.intersects(marquee!)) s.id,
-            };
-          }
-        }
-      } else if (draft.isNotEmpty) {
-        commit([
-          ...strokes,
-          InkStroke(InkStroke.uuid.v4(), gestureTool.name, color, width, draft),
-        ]);
-      }
-      resetGesture();
-    });
   }
-
-  static const colors = {
-    0xff1d2535: 'Grafite',
-    0xff2563eb: 'Azul',
-    0xffd53939: 'Vermelho',
-    0xff13795b: 'Verde',
-    0xff804ac5: 'Roxo',
-    0xffea580c: 'Laranja',
-    0xffffc400: 'Amarelo',
-    0xff0891b2: 'Ciano',
-  };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final fixed = _fixedStrokes();
+    final isCompact = Breakpoints.isCompact(context);
+    final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
+
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () =>
-            history(true),
-        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () =>
-            history(true),
-        const SingleActivator(LogicalKeyboardKey.keyY, control: true): () =>
-            history(false),
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+            _controller.undo,
+        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true):
+            _controller.undo,
+        const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+            _controller.redo,
         const SingleActivator(
           LogicalKeyboardKey.keyZ,
           control: true,
           shift: true,
-        ): () => history(false),
+        ): _controller.redo,
         const SingleActivator(
           LogicalKeyboardKey.keyZ,
           meta: true,
           shift: true,
-        ): () => history(false),
-        const SingleActivator(LogicalKeyboardKey.delete): _deleteSelection,
-        const SingleActivator(LogicalKeyboardKey.backspace): _deleteSelection,
+        ): _controller.redo,
+        const SingleActivator(LogicalKeyboardKey.keyD, control: true): () =>
+            _controller.duplicateSelection(inkPage),
+        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () =>
+            _controller.duplicateSelection(inkPage),
+        const SingleActivator(LogicalKeyboardKey.keyP): () =>
+            _controller.setTool(PageInkTool.pen),
+        const SingleActivator(LogicalKeyboardKey.keyT): () =>
+            _controller.setTool(PageInkTool.fountain),
+        const SingleActivator(LogicalKeyboardKey.keyL): () =>
+            _controller.setTool(PageInkTool.pencil),
+        const SingleActivator(LogicalKeyboardKey.keyM): () =>
+            _controller.setTool(PageInkTool.marker),
+        const SingleActivator(LogicalKeyboardKey.keyG): () =>
+            _controller.setTool(PageInkTool.fill),
+        const SingleActivator(LogicalKeyboardKey.keyE): () =>
+            _controller.setTool(
+              _controller.tool == PageInkTool.eraserStroke
+                  ? PageInkTool.eraserPrecision
+                  : PageInkTool.eraserStroke,
+            ),
+        const SingleActivator(LogicalKeyboardKey.keyS): () =>
+            _controller.setTool(PageInkTool.select),
+        const SingleActivator(LogicalKeyboardKey.keyR): () =>
+            _controller.setTool(PageInkTool.ruler),
+        const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+            _controller.setWidth(_controller.width - 1.5),
+        const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+            _controller.setWidth(_controller.width + 1.5),
+        const SingleActivator(LogicalKeyboardKey.delete):
+            _controller.deleteSelection,
+        const SingleActivator(LogicalKeyboardKey.backspace):
+            _controller.deleteSelection,
+        const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+            _setPadZoom(_zoomScale * 1.25, _lastViewport),
+        const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+            _setPadZoom(_zoomScale / 1.25, _lastViewport),
+        const SingleActivator(LogicalKeyboardKey.digit0, control: true):
+            _resetPadZoom,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_controller.selectedIds.isNotEmpty) {
+            _controller.setSelectedIds(const {});
+          } else {
+            Navigator.of(context).pop();
+          }
+        },
       },
       child: Focus(
         autofocus: true,
-        child: Dialog.fullscreen(
-          child: SafeArea(
+        child: Scaffold(
+          body: SafeArea(
             child: Column(
               children: [
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'Voltar à nota',
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.arrow_back),
-                    ),
-                    Expanded(
-                      child: Text(
-                        'Desenho',
-                        style: theme.textTheme.titleLarge,
+                // Cabeçalho unificado
+                Container(
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: theme.colorScheme.outlineVariant
+                            .withValues(alpha: 0.45),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Desfazer traço',
-                      onPressed: undo.isEmpty || pointer != null
-                          ? null
-                          : () => history(true),
-                      icon: const Icon(Icons.undo),
-                    ),
-                    IconButton(
-                      tooltip: 'Refazer traço',
-                      onPressed: redo.isEmpty || pointer != null
-                          ? null
-                          : () => history(false),
-                      icon: const Icon(Icons.redo),
-                    ),
-                    IconButton(
-                      tooltip: 'Limpar folha',
-                      onPressed: strokes.isEmpty || pointer != null
-                          ? null
-                          : _clearPage,
-                      icon: const Icon(Icons.layers_clear_outlined),
-                    ),
-                  ],
-                ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Row(
-                    children: [
-                      for (final entry in _tools.entries)
+                  ),
+                  child: ListenableBuilder(
+                    listenable: _controller,
+                    builder: (_, __) => Row(
+                      children: [
                         IconButton(
-                          isSelected: tool == entry.key,
-                          style: IconButton.styleFrom(
-                            backgroundColor: tool == entry.key
-                                ? theme.colorScheme.secondaryContainer
-                                : null,
+                          tooltip: 'Voltar à nota',
+                          icon: const Icon(Icons.arrow_back),
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
+                        Expanded(
+                          child: Text(
+                            'Desenho',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                          tooltip: entry.value.$1,
-                          onPressed: () => setState(() {
-                            resetGesture();
-                            tool = entry.key;
-                            selected = {};
-                            if (tool == InkTool.marker && color == 0xff1d2535) {
-                              color = 0xffffc400;
-                            }
-                          }),
-                          icon: Icon(entry.value.$2),
                         ),
-                      if (tool == InkTool.select) ...[
+                        if (!isCompact) ...[
+                          FilterChip(
+                            label: const Text('Desenhar com o dedo'),
+                            selected: _controller.drawWithFinger,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: _controller.setDrawWithFinger,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         IconButton(
-                          tooltip: 'Duplicar seleção',
-                          icon: const Icon(Icons.copy_all_outlined),
-                          onPressed: selected.isEmpty || pointer != null
-                              ? null
-                              : _duplicateSelection,
+                          tooltip: 'Papel e cor de fundo',
+                          onPressed: _openBackgroundPicker,
+                          icon: const Icon(LucideIcons.palette, size: 19),
                         ),
                         IconButton(
-                          tooltip: 'Apagar seleção',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: selected.isEmpty || pointer != null
+                          tooltip: 'Limpar folha',
+                          onPressed: _controller.strokes.isEmpty
                               ? null
-                              : _deleteSelection,
+                              : _confirmClear,
+                          icon: const Icon(Icons.layers_clear_outlined),
                         ),
                       ],
-                      PopupMenuButton<int>(
-                        tooltip: 'Cor do traço',
-                        initialValue: color,
-                        onSelected: _applyColor,
-                        icon: Icon(Icons.circle, color: Color(color)),
-                        itemBuilder: (_) => [
-                          for (final c in colors.entries)
-                            PopupMenuItem(
-                              value: c.key,
-                              child: Row(
-                                children: [
-                                  Icon(Icons.circle, color: Color(c.key)),
-                                  const SizedBox(width: 8),
-                                  Text(c.value),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                      PopupMenuButton<double>(
-                        tooltip: 'Espessura',
-                        initialValue: width,
-                        onSelected: _applyWidth,
-                        icon: const Icon(Icons.line_weight),
-                        itemBuilder: (_) => [
-                          for (final v in [2.0, 5.0, 9.0, 15.0])
-                            PopupMenuItem(
-                              value: v,
-                              child: Text('${v.toInt()} px'),
-                            ),
-                        ],
-                      ),
-                      PopupMenuButton<DrawingPaperStyle>(
-                        tooltip: 'Fundo do papel',
-                        initialValue: _paper,
-                        onSelected: (style) {
-                          setState(() => _paper = style);
-                          widget.onPaperChanged?.call(style);
-                        },
-                        icon: const Icon(Icons.grid_on_outlined),
-                        itemBuilder: (_) => [
-                          for (final s in DrawingPaperStyle.values)
-                            PopupMenuItem(value: s, child: Text(s.label)),
-                        ],
-                      ),
-                      const SizedBox(width: 4),
-                      FilterChip(
-                        label: const Text('Desenhar com o dedo'),
-                        selected: finger,
-                        onSelected: (v) => setState(() => finger = v),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
+                // Barra completa no Desktop
+                if (!isCompact)
+                  InkFloatingToolbar(
+                    controller: _controller,
+                    isCompact: false,
+                    pageBounds: inkPage,
+                    onOpenPaperSettings: _openBackgroundPicker,
+                  ),
+                // Área principal de desenho com zoom 20%–400%
                 Expanded(
                   child: ColoredBox(
                     color: theme.colorScheme.surfaceContainerHighest,
                     child: LayoutBuilder(
                       builder: (context, limits) {
-                        final viewport = Size(limits.maxWidth, limits.maxHeight);
-                        final scale = math.min(
-                          limits.maxWidth / inkPage.width,
-                          limits.maxHeight / inkPage.height,
-                        );
-                        if (scale <= 0) return const SizedBox.shrink();
+                        final viewport =
+                            Size(limits.maxWidth, limits.maxHeight);
+                        _lastViewport = viewport;
                         final canPan = _canPan;
                         final canScale = _canScale;
                         _lastCanPan = canPan;
                         _lastCanScale = canScale;
+
                         return Stack(
                           children: [
                             Positioned.fill(
                               child: Listener(
                                 behavior: HitTestBehavior.translucent,
-                                onPointerDown: (e) {
-                                  if (e.kind == PointerDeviceKind.touch) {
-                                    _activeTouchPointers.add(e.pointer);
-                                    _syncCanPan();
-                                  } else if (e.kind ==
-                                          PointerDeviceKind.stylus ||
-                                      e.kind ==
-                                          PointerDeviceKind.invertedStylus) {
-                                    _activePenPointers.add(e.pointer);
-                                    _syncCanPan();
-                                  }
-                                },
-                                onPointerUp: (e) {
-                                  if (e.kind == PointerDeviceKind.touch) {
-                                    _activeTouchPointers.remove(e.pointer);
-                                    _syncCanPan();
-                                  } else if (e.kind ==
-                                          PointerDeviceKind.stylus ||
-                                      e.kind ==
-                                          PointerDeviceKind.invertedStylus) {
-                                    _activePenPointers.remove(e.pointer);
-                                    _syncCanPan();
-                                  }
-                                },
-                                onPointerCancel: (e) {
-                                  if (e.kind == PointerDeviceKind.touch) {
-                                    _activeTouchPointers.remove(e.pointer);
-                                    _syncCanPan();
-                                  } else if (e.kind ==
-                                          PointerDeviceKind.stylus ||
-                                      e.kind ==
-                                          PointerDeviceKind.invertedStylus) {
-                                    _activePenPointers.remove(e.pointer);
-                                    _syncCanPan();
-                                  }
-                                },
+                                onPointerDown: _trackPointerDown,
+                                onPointerUp: _trackPointerEnd,
+                                onPointerCancel: _trackPointerEnd,
                                 child: InteractiveViewer(
                                   transformationController: _viewCtrl,
-                                  minScale: 0.5,
-                                  maxScale: 4.0,
-                                  boundaryMargin: const EdgeInsets.all(240),
+                                  minScale: _minPadZoom,
+                                  maxScale: _maxPadZoom,
+                                  boundaryMargin:
+                                      const EdgeInsets.all(double.infinity),
                                   panEnabled: canPan,
                                   scaleEnabled: canScale,
-                                  child: Center(
-                                    child: SizedBox(
-                                      width: inkPage.width * scale,
-                                      height: inkPage.height * scale,
-                                      child: MouseRegion(
-                                        onExit: (_) {
-                                          _hoverPos = null;
-                                          _bumpLive();
-                                        },
-                                        child: Listener(
-                                          key: const ValueKey('drawing-input'),
-                                          behavior: HitTestBehavior.opaque,
-                                          onPointerHover: (e) =>
-                                              _onHover(e, scale),
-                                          onPointerDown: (e) => down(e, scale),
-                                          onPointerMove: (e) => move(e, scale),
-                                          onPointerUp: (e) => up(e, scale),
-                                          onPointerCancel: (e) {
-                                            if (e.kind ==
-                                                PointerDeviceKind.touch) {
-                                              _activeTouchPointers
-                                                  .remove(e.pointer);
-                                              _syncCanPan();
-                                            } else if (e.kind ==
-                                                    PointerDeviceKind.stylus ||
-                                                e.kind ==
-                                                    PointerDeviceKind
-                                                        .invertedStylus) {
-                                              _activePenPointers
-                                                  .remove(e.pointer);
-                                              _syncCanPan();
-                                            }
-                                            if (e.pointer == pointer) {
-                                              setState(resetGesture);
-                                            }
-                                          },
+                                  child: SizedBox(
+                                    width: viewport.width,
+                                    height: viewport.height,
+                                    child: Center(
+                                      child: FittedBox(
+                                        fit: BoxFit.contain,
+                                        child: SizedBox(
+                                          width: inkPage.width,
+                                          height: inkPage.height,
                                           child: ClipRect(
                                             child: Stack(
                                               fit: StackFit.expand,
@@ -797,18 +387,39 @@ class _DrawingPadState extends State<DrawingPad> {
                                                 RepaintBoundary(
                                                   child: CustomPaint(
                                                     painter: InkPagePainter(
-                                                      fixed,
+                                                      const [],
                                                       paper: _paper,
+                                                      backgroundColorArgb:
+                                                          _backgroundColorArgb,
                                                     ),
                                                   ),
                                                 ),
-                                                RepaintBoundary(
-                                                  child: CustomPaint(
-                                                    painter: _OverlayPainter(
-                                                      repaint: _liveTick,
-                                                      state: this,
-                                                    ),
+                                                PageInkLayer(
+                                                  listenerKey: const ValueKey(
+                                                    'drawing-input',
                                                   ),
+                                                  controller: _controller,
+                                                  mode: CanvasEditorMode.draw,
+                                                  pageWidth: inkPage.width,
+                                                  pageHeight: inkPage.height,
+                                                  isDarkBackground: isDarkBg,
+                                                  preserveRulerTool: true,
+                                                  onQuickShapeMessage: (msg) {
+                                                    if (!mounted) return;
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    )
+                                                      ..hideCurrentSnackBar()
+                                                      ..showSnackBar(
+                                                        SnackBar(
+                                                          duration:
+                                                              const Duration(
+                                                            milliseconds: 1100,
+                                                          ),
+                                                          content: Text(msg),
+                                                        ),
+                                                      );
+                                                  },
                                                 ),
                                               ],
                                             ),
@@ -839,11 +450,15 @@ class _DrawingPadState extends State<DrawingPad> {
                                         minHeight: 34,
                                       ),
                                       padding: EdgeInsets.zero,
-                                      icon: const Icon(Icons.zoom_out, size: 17),
-                                      onPressed: () => _setPadZoom(
-                                        _zoomScale / 1.25,
-                                        viewport,
-                                      ),
+                                      icon:
+                                          const Icon(Icons.zoom_out, size: 17),
+                                      onPressed: _zoomScale <=
+                                              _minPadZoom + 0.005
+                                          ? null
+                                          : () => _setPadZoom(
+                                                _zoomScale / 1.25,
+                                                viewport,
+                                              ),
                                     ),
                                     TextButton(
                                       style: TextButton.styleFrom(
@@ -872,10 +487,13 @@ class _DrawingPadState extends State<DrawingPad> {
                                       ),
                                       padding: EdgeInsets.zero,
                                       icon: const Icon(Icons.zoom_in, size: 17),
-                                      onPressed: () => _setPadZoom(
-                                        _zoomScale * 1.25,
-                                        viewport,
-                                      ),
+                                      onPressed: _zoomScale >=
+                                              _maxPadZoom - 0.005
+                                          ? null
+                                          : () => _setPadZoom(
+                                                _zoomScale * 1.25,
+                                                viewport,
+                                              ),
                                     ),
                                     IconButton(
                                       tooltip: 'Ajustar zoom',
@@ -901,6 +519,14 @@ class _DrawingPadState extends State<DrawingPad> {
                     ),
                   ),
                 ),
+                // Barra inferior alcançável pelo polegar no Mobile/Android
+                if (isCompact)
+                  InkFloatingToolbar(
+                    controller: _controller,
+                    isCompact: true,
+                    pageBounds: inkPage,
+                    onOpenPaperSettings: _openBackgroundPicker,
+                  ),
               ],
             ),
           ),
@@ -910,28 +536,36 @@ class _DrawingPadState extends State<DrawingPad> {
   }
 }
 
-/// Renderiza o papel (em branco, pautado, quadriculado ou pontilhado) e todos
-/// os traços vetoriais finalizados na página lógica `1000 × 720`.
+/// Renderiza o papel (em branco, pautado, quadriculado ou pontilhado), a cor de
+/// fundo personalizável e todos os traços vetoriais finalizados na página
+/// lógica `1000 × 700`.
 class InkPagePainter extends CustomPainter {
   const InkPagePainter(
     this.strokes, {
     this.paper = DrawingPaperStyle.blank,
+    this.backgroundColorArgb = 0xFFFFFFFF,
   });
 
   final List<InkStroke> strokes;
   final DrawingPaperStyle paper;
+  final int backgroundColorArgb;
 
-  static void paintStroke(Canvas canvas, InkStroke s) {
-    canvas.drawPath(
-      s.geometry,
-      Paint()..color = Color(s.argb).withValues(alpha: s.opacity),
+  static void paintStroke(
+    Canvas canvas,
+    InkStroke s, {
+    bool isDarkBackground = false,
+  }) {
+    UnifiedInkStrokesPainter.paintStroke(
+      canvas,
+      s,
+      isDarkBackground: isDarkBackground,
     );
   }
 
-  void _paintPaper(Canvas canvas) {
+  void _paintPaper(Canvas canvas, {required bool isDark}) {
     if (paper == DrawingPaperStyle.blank) return;
     final guide = Paint()
-      ..color = const Color(0xFFD6DEE8)
+      ..color = isDark ? const Color(0x33CBD5E1) : const Color(0xFFD6DEE8)
       ..strokeWidth = 1.0;
 
     switch (paper) {
@@ -941,7 +575,7 @@ class InkPagePainter extends CustomPainter {
           canvas.drawLine(Offset(0, y), Offset(inkPage.width, y), guide);
         }
         final margin = Paint()
-          ..color = const Color(0xFFFCA5A5)
+          ..color = isDark ? const Color(0x66F87171) : const Color(0xFFFCA5A5)
           ..strokeWidth = 1.2;
         canvas.drawLine(
           const Offset(88, 0),
@@ -958,7 +592,8 @@ class InkPagePainter extends CustomPainter {
         }
       case DrawingPaperStyle.dotted:
         const step = 30.0;
-        final dot = Paint()..color = const Color(0xFFBCC7D6);
+        final dot = Paint()
+          ..color = isDark ? const Color(0x44CBD5E1) : const Color(0xFFBCC7D6);
         for (var y = step; y < inkPage.height; y += step) {
           for (var x = step; x < inkPage.width; x += step) {
             canvas.drawCircle(Offset(x, y), 1.4, dot);
@@ -971,115 +606,19 @@ class InkPagePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawColor(Colors.white, BlendMode.src);
+    final bg = Color(backgroundColorArgb);
+    final isDark = bg.computeLuminance() < 0.42;
+    canvas.drawColor(bg, BlendMode.src);
     canvas.scale(size.width / inkPage.width, size.height / inkPage.height);
-    _paintPaper(canvas);
+    _paintPaper(canvas, isDark: isDark);
     for (final s in strokes) {
-      paintStroke(canvas, s);
+      paintStroke(canvas, s, isDarkBackground: isDark);
     }
   }
 
   @override
   bool shouldRepaint(InkPagePainter old) =>
-      old.strokes != strokes || old.paper != paper;
-}
-
-class _OverlayPainter extends CustomPainter {
-  _OverlayPainter({
-    required Listenable repaint,
-    required this.state,
-  }) : super(repaint: repaint);
-
-  final _DrawingPadState state;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.width / inkPage.width;
-    canvas.scale(scale);
-
-    // Traço em andamento (caneta, marca-texto ou régua).
-    final isMarker = state.gestureTool == InkTool.marker;
-    canvas.drawPath(
-      state.live,
-      Paint()..color = Color(state.color).withValues(alpha: isMarker ? 0.34 : 1),
-    );
-
-    // Guia visual de linha reta e ângulo quando a régua está ativa.
-    if (state.pointer != null &&
-        state.gestureTool == InkTool.ruler &&
-        state.draft.length == 2) {
-      final a = state.draft.first.position;
-      final b = state.draft.last.position;
-      final diff = b - a;
-      final degrees =
-          ((math.atan2(diff.dy, diff.dx) * 180 / math.pi).round() % 360 + 360) %
-              360;
-      canvas.drawLine(
-        a,
-        b,
-        Paint()
-          ..color = const Color(0x662563EB)
-          ..strokeWidth = 1.2 / scale,
-      );
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '$degrees°',
-          style: TextStyle(
-            fontSize: 12 / scale,
-            fontWeight: FontWeight.w600,
-            color: const Color(0xFF1D4ED8),
-            backgroundColor: const Color(0xDDFFFFFF),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, b + Offset(8 / scale, -18 / scale));
-    }
-
-    if (state.marquee != null) {
-      canvas.drawRect(state.marquee!, Paint()..color = const Color(0x282563EB));
-    }
-
-    final selection = state.selectedBounds;
-    final movingStrokes = state.moving
-        ? state.strokes.where((s) => state.selected.contains(s.id)).toList()
-        : const <InkStroke>[];
-
-    canvas.save();
-    canvas.translate(state.translation.dx, state.translation.dy);
-    for (final s in movingStrokes) {
-      InkPagePainter.paintStroke(canvas, s);
-    }
-    for (final box in [selection, state.marquee].whereType<Rect>()) {
-      canvas.drawRect(
-        box.inflate(2),
-        Paint()
-          ..color = const Color(0xFF2563EB)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5 / scale,
-      );
-    }
-    canvas.restore();
-
-    // Cursor de prévia da caneta / borracha durante hover da mesa digitalizadora.
-    final hover = state._hoverPos;
-    if (hover != null && state.tool != InkTool.select) {
-      final radius = state._hoverEraser
-          ? 8 / scale
-          : math.max(2.5 / scale, state.width * 0.55);
-      canvas.drawCircle(
-        hover,
-        radius,
-        Paint()
-          ..color = state._hoverEraser
-              ? const Color(0xFFDC2626)
-              : Color(state.color).withValues(alpha: 0.55)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4 / scale,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_OverlayPainter old) => old.state != state;
+      old.strokes != strokes ||
+      old.paper != paper ||
+      old.backgroundColorArgb != backgroundColorArgb;
 }

@@ -402,25 +402,26 @@ class InkFloatingToolbar extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Text('Estabilizador'),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: SegmentedButton<StrokeStabilizerLevel>(
-                        segments: [
-                          for (final level in StrokeStabilizerLevel.values)
-                            ButtonSegment(
-                              value: level,
-                              label: Text(level.label),
-                            ),
-                        ],
-                        selected: {controller.stabilizer},
-                        onSelectionChanged: (v) =>
-                            controller.setStabilizer(v.first),
-                      ),
-                    ),
-                  ],
+                Text('Estabilizador', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<StrokeStabilizerLevel>(
+                    segments: [
+                      for (final level in StrokeStabilizerLevel.values)
+                        ButtonSegment(
+                          value: level,
+                          label: Text(
+                            level.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    selected: {controller.stabilizer},
+                    onSelectionChanged: (v) =>
+                        controller.setStabilizer(v.first),
+                  ),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,

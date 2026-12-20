@@ -369,6 +369,8 @@ class PageInkLayer extends StatefulWidget {
     required this.pageWidth,
     required this.pageHeight,
     required this.isDarkBackground,
+    this.listenerKey,
+    this.preserveRulerTool = false,
     this.onRequestHeight,
     this.onQuickShapeMessage,
   });
@@ -378,6 +380,8 @@ class PageInkLayer extends StatefulWidget {
   final double pageWidth;
   final double pageHeight;
   final bool isDarkBackground;
+  final Key? listenerKey;
+  final bool preserveRulerTool;
   final ValueChanged<double>? onRequestHeight;
   final ValueChanged<String>? onQuickShapeMessage;
 
@@ -807,7 +811,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
         }
       } else if (_draft.isNotEmpty) {
         final toolKey = _gestureTool == PageInkTool.ruler
-            ? 'pen'
+            ? (widget.preserveRulerTool ? 'ruler' : 'pen')
             : _gestureTool.storageKey;
         final created = InkStroke(
           InkStroke.uuid.v4(),
@@ -898,7 +902,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
         _bumpLive();
       },
       child: Listener(
-        key: const ValueKey('unified-page-ink-input'),
+        key: widget.listenerKey ?? const ValueKey('unified-page-ink-input'),
         behavior: HitTestBehavior.opaque,
         onPointerHover: _onHover,
         onPointerDown: _onPointerDown,
