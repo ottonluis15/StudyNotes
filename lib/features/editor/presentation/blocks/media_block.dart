@@ -386,11 +386,13 @@ class _MediaBlockState extends State<_MediaBlock> {
               alignment: alignment,
               child: FractionallySizedBox(
                 widthFactor: width,
-                child: Stack(
-                  alignment: alignKey == 'right'
-                      ? Alignment.centerLeft
-                      : Alignment.centerRight,
-                  children: [
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Stack(
+                    alignment: alignKey == 'right'
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
                       child: FutureBuilder<File>(
@@ -475,6 +477,7 @@ class _MediaBlockState extends State<_MediaBlock> {
                       ),
                     ),
                   ],
+                ),
                 ),
               ),
             );

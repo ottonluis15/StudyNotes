@@ -49,6 +49,34 @@ class _DrawingPadState extends State<DrawingPad> {
   final List<List<InkStroke>> undo = [];
   final List<List<InkStroke>> redo = [];
   final ValueNotifier<int> _liveTick = ValueNotifier<int>(0);
+  final TransformationController _viewCtrl = TransformationController();
+  double _zoomScale = 1.0;
+  final Set<int> _activeTouchPointers = {};
+  final Set<int> _activePenPointers = {};
+  bool _lastCanPan = false;
+  bool _lastCanScale = false;
+
+  bool get _canScale =>
+      _activeTouchPointers.length >= 2 && _activePenPointers.isEmpty;
+
+  bool get _canPan =>
+      _canScale ||
+      (_zoomScale > 1.01 &&
+          !finger &&
+          _activeTouchPointers.length == 1 &&
+          _activePenPointers.isEmpty &&
+          pointer == null);
+
+  void _syncCanPan() {
+    final nextPan = _canPan;
+    final nextScale = _canScale;
+    if ((nextPan != _lastCanPan || nextScale != _lastCanScale) && mounted) {
+      setState(() {
+        _lastCanPan = nextPan;
+        _lastCanScale = nextScale;
+      });
+    }
+  }
 
   InkTool tool = InkTool.pen;
   InkTool gestureTool = InkTool.pen;
@@ -78,7 +106,47 @@ class _DrawingPadState extends State<DrawingPad> {
   Set<String> _cachedSelected = const {};
 
   @override
+  void initState() {
+    super.initState();
+    _viewCtrl.addListener(_onZoomChanged);
+  }
+
+  void _onZoomChanged() {
+    final s = _viewCtrl.value.getMaxScaleOnAxis();
+    if ((s - _zoomScale).abs() > 0.01 && mounted) {
+      setState(() => _zoomScale = s);
+    }
+  }
+
+  void _setPadZoom(double targetScale, Size viewport) {
+    final clamped = targetScale.clamp(0.5, 4.0).toDouble();
+    final oldScale = math.max(0.5, _viewCtrl.value.getMaxScaleOnAxis());
+    final tx = _viewCtrl.value.getTranslation();
+    final cx = viewport.width / 2.0;
+    final cy = viewport.height / 2.0;
+    final sceneX = (cx - tx.x) / oldScale;
+    final sceneY = (cy - tx.y) / oldScale;
+    final nextX = clamped <= 1.001 ? 0.0 : cx - sceneX * clamped;
+    final nextY = clamped <= 1.001 ? 0.0 : cy - sceneY * clamped;
+    _viewCtrl.value = Matrix4.identity()
+      ..translateByDouble(nextX, nextY, 0.0, 1.0)
+      ..scaleByDouble(clamped, clamped, 1.0, 1.0);
+    if (mounted) {
+      setState(() => _zoomScale = clamped);
+    }
+  }
+
+  void _resetPadZoom() {
+    _viewCtrl.value = Matrix4.identity();
+    if (mounted) {
+      setState(() => _zoomScale = 1.0);
+    }
+  }
+
+  @override
   void dispose() {
+    _viewCtrl.removeListener(_onZoomChanged);
+    _viewCtrl.dispose();
     _liveTick.dispose();
     super.dispose();
   }
@@ -245,15 +313,28 @@ class _DrawingPadState extends State<DrawingPad> {
   }
 
   void down(PointerDownEvent e, double scale) {
+    final effectiveScale = scale * _zoomScale;
     final input = PenInput.sample(
       e,
       position(e, scale),
       View.of(context).devicePixelRatio,
     );
     if (input.pen) {
+      _activePenPointers.add(e.pointer);
       lastPen = e.timeStamp;
       if (pointer != null && !activePen) resetGesture();
+      _syncCanPan();
     } else if (e.kind == PointerDeviceKind.touch) {
+      _activeTouchPointers.add(e.pointer);
+      // 2+ dedos indicam gesto de pinça/pan: cancela traço acidental em andamento.
+      if (_activeTouchPointers.length >= 2 && _activePenPointers.isEmpty) {
+        if (pointer != null && !activePen) {
+          setState(resetGesture);
+        }
+        _syncCanPan();
+        return;
+      }
+      _syncCanPan();
       if (PenInput.isLikelyPalm(e)) return;
       if (!finger ||
           (lastPen != null && (e.timeStamp - lastPen!) < _palmGraceWindow)) {
@@ -273,14 +354,16 @@ class _DrawingPadState extends State<DrawingPad> {
       _hoverPos = start;
       _hoverEraser = gestureTool == InkTool.eraser;
       if (gestureTool == InkTool.select) {
-        moving = selectedBounds?.inflate(5 / scale).contains(start) ?? false;
+        moving =
+            selectedBounds?.inflate(5 / effectiveScale).contains(start) ??
+                false;
         if (!moving) {
           selected = {};
           marquee = Rect.fromPoints(start, start);
         }
       } else if (gestureTool == InkTool.eraser) {
         selected = {};
-        erase(start, start, scale);
+        erase(start, start, effectiveScale);
       } else {
         selected = {};
         draft = [input.point];
@@ -362,9 +445,13 @@ class _DrawingPadState extends State<DrawingPad> {
 
   void move(PointerMoveEvent e, double scale) {
     if (e.pointer != pointer) return;
+    if (!activePen && _activeTouchPointers.length >= 2) {
+      setState(resetGesture);
+      return;
+    }
     if (activePen) lastPen = e.timeStamp;
     final p = read(e, scale);
-    final erasedChanged = update(p, scale);
+    final erasedChanged = update(p, scale * _zoomScale);
     // Evita reconstruir toda a árvore de widgets a 120–240 Hz; repinta só o overlay.
     if (erasedChanged) {
       setState(_bumpLive);
@@ -374,13 +461,25 @@ class _DrawingPadState extends State<DrawingPad> {
   }
 
   void up(PointerUpEvent e, double scale) {
+    if (e.kind == PointerDeviceKind.touch) {
+      _activeTouchPointers.remove(e.pointer);
+      _syncCanPan();
+    } else if (e.kind == PointerDeviceKind.stylus ||
+        e.kind == PointerDeviceKind.invertedStylus) {
+      _activePenPointers.remove(e.pointer);
+      _syncCanPan();
+    }
     if (e.pointer != pointer) return;
     if (activePen) lastPen = e.timeStamp;
+    final effectiveScale = scale * _zoomScale;
     final end = position(e, scale);
     setState(() {
       if (end != last) {
         final p = draft.isEmpty ? read(e, scale) : draft.last;
-        update(InkPoint(end, p.pressure, p.tilt, p.orientation), scale);
+        update(
+          InkPoint(end, p.pressure, p.tilt, p.orientation),
+          effectiveScale,
+        );
       }
       if (gestureTool == InkTool.eraser) {
         if (erased.isNotEmpty) {
@@ -398,9 +497,9 @@ class _DrawingPadState extends State<DrawingPad> {
           commit(moved);
           selected = ids;
         } else if (!moving) {
-          if ((last - start).distance * scale < 5) {
+          if ((last - start).distance * effectiveScale < 5) {
             final hit = strokes.reversed
-                .where((s) => s.touches(last, last, 5 / scale))
+                .where((s) => s.touches(last, last, 5 / effectiveScale))
                 .firstOrNull;
             selected = {if (hit != null) hit.id};
           } else {
@@ -597,58 +696,206 @@ class _DrawingPadState extends State<DrawingPad> {
                     color: theme.colorScheme.surfaceContainerHighest,
                     child: LayoutBuilder(
                       builder: (context, limits) {
+                        final viewport = Size(limits.maxWidth, limits.maxHeight);
                         final scale = math.min(
                           limits.maxWidth / inkPage.width,
                           limits.maxHeight / inkPage.height,
                         );
                         if (scale <= 0) return const SizedBox.shrink();
-                        return Center(
-                          child: SizedBox(
-                            width: inkPage.width * scale,
-                            height: inkPage.height * scale,
-                            child: MouseRegion(
-                              onExit: (_) {
-                                _hoverPos = null;
-                                _bumpLive();
-                              },
+                        final canPan = _canPan;
+                        final canScale = _canScale;
+                        _lastCanPan = canPan;
+                        _lastCanScale = canScale;
+                        return Stack(
+                          children: [
+                            Positioned.fill(
                               child: Listener(
-                                key: const ValueKey('drawing-input'),
-                                behavior: HitTestBehavior.opaque,
-                                onPointerHover: (e) => _onHover(e, scale),
-                                onPointerDown: (e) => down(e, scale),
-                                onPointerMove: (e) => move(e, scale),
-                                onPointerUp: (e) => up(e, scale),
-                                onPointerCancel: (e) {
-                                  if (e.pointer == pointer) {
-                                    setState(resetGesture);
+                                behavior: HitTestBehavior.translucent,
+                                onPointerDown: (e) {
+                                  if (e.kind == PointerDeviceKind.touch) {
+                                    _activeTouchPointers.add(e.pointer);
+                                    _syncCanPan();
+                                  } else if (e.kind ==
+                                          PointerDeviceKind.stylus ||
+                                      e.kind ==
+                                          PointerDeviceKind.invertedStylus) {
+                                    _activePenPointers.add(e.pointer);
+                                    _syncCanPan();
                                   }
                                 },
-                                child: ClipRect(
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      RepaintBoundary(
-                                        child: CustomPaint(
-                                          painter: InkPagePainter(
-                                            fixed,
-                                            paper: _paper,
+                                onPointerUp: (e) {
+                                  if (e.kind == PointerDeviceKind.touch) {
+                                    _activeTouchPointers.remove(e.pointer);
+                                    _syncCanPan();
+                                  } else if (e.kind ==
+                                          PointerDeviceKind.stylus ||
+                                      e.kind ==
+                                          PointerDeviceKind.invertedStylus) {
+                                    _activePenPointers.remove(e.pointer);
+                                    _syncCanPan();
+                                  }
+                                },
+                                onPointerCancel: (e) {
+                                  if (e.kind == PointerDeviceKind.touch) {
+                                    _activeTouchPointers.remove(e.pointer);
+                                    _syncCanPan();
+                                  } else if (e.kind ==
+                                          PointerDeviceKind.stylus ||
+                                      e.kind ==
+                                          PointerDeviceKind.invertedStylus) {
+                                    _activePenPointers.remove(e.pointer);
+                                    _syncCanPan();
+                                  }
+                                },
+                                child: InteractiveViewer(
+                                  transformationController: _viewCtrl,
+                                  minScale: 0.5,
+                                  maxScale: 4.0,
+                                  boundaryMargin: const EdgeInsets.all(240),
+                                  panEnabled: canPan,
+                                  scaleEnabled: canScale,
+                                  child: Center(
+                                    child: SizedBox(
+                                      width: inkPage.width * scale,
+                                      height: inkPage.height * scale,
+                                      child: MouseRegion(
+                                        onExit: (_) {
+                                          _hoverPos = null;
+                                          _bumpLive();
+                                        },
+                                        child: Listener(
+                                          key: const ValueKey('drawing-input'),
+                                          behavior: HitTestBehavior.opaque,
+                                          onPointerHover: (e) =>
+                                              _onHover(e, scale),
+                                          onPointerDown: (e) => down(e, scale),
+                                          onPointerMove: (e) => move(e, scale),
+                                          onPointerUp: (e) => up(e, scale),
+                                          onPointerCancel: (e) {
+                                            if (e.kind ==
+                                                PointerDeviceKind.touch) {
+                                              _activeTouchPointers
+                                                  .remove(e.pointer);
+                                              _syncCanPan();
+                                            } else if (e.kind ==
+                                                    PointerDeviceKind.stylus ||
+                                                e.kind ==
+                                                    PointerDeviceKind
+                                                        .invertedStylus) {
+                                              _activePenPointers
+                                                  .remove(e.pointer);
+                                              _syncCanPan();
+                                            }
+                                            if (e.pointer == pointer) {
+                                              setState(resetGesture);
+                                            }
+                                          },
+                                          child: ClipRect(
+                                            child: Stack(
+                                              fit: StackFit.expand,
+                                              children: [
+                                                RepaintBoundary(
+                                                  child: CustomPaint(
+                                                    painter: InkPagePainter(
+                                                      fixed,
+                                                      paper: _paper,
+                                                    ),
+                                                  ),
+                                                ),
+                                                RepaintBoundary(
+                                                  child: CustomPaint(
+                                                    painter: _OverlayPainter(
+                                                      repaint: _liveTick,
+                                                      state: this,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),
-                                      RepaintBoundary(
-                                        child: CustomPaint(
-                                          painter: _OverlayPainter(
-                                            repaint: _liveTick,
-                                            state: this,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
+                            Positioned(
+                              right: 12,
+                              bottom: 12,
+                              child: Material(
+                                elevation: 3,
+                                borderRadius: BorderRadius.circular(20),
+                                color: theme.colorScheme.surface
+                                    .withValues(alpha: 0.94),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Diminuir zoom',
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 34,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.zoom_out, size: 17),
+                                      onPressed: () => _setPadZoom(
+                                        _zoomScale / 1.25,
+                                        viewport,
+                                      ),
+                                    ),
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        minimumSize: const Size(42, 32),
+                                      ),
+                                      onPressed: _resetPadZoom,
+                                      child: Text(
+                                        '${(_zoomScale * 100).round()}%',
+                                        key: const ValueKey('pad-zoom-label'),
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Aumentar zoom',
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 34,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.zoom_in, size: 17),
+                                      onPressed: () => _setPadZoom(
+                                        _zoomScale * 1.25,
+                                        viewport,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Ajustar zoom',
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 34,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(
+                                        Icons.fit_screen_outlined,
+                                        size: 16,
+                                      ),
+                                      onPressed: _resetPadZoom,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         );
                       },
                     ),

@@ -289,11 +289,6 @@ class InkFloatingToolbar extends StatelessWidget {
                 onTap: () => _openMobileBrushSheet(context),
               ),
               _ToolBtn(
-                tooltip: 'Papel e fundo',
-                icon: LucideIcons.notebookText,
-                onPressed: onOpenPaperSettings,
-              ),
-              _ToolBtn(
                 tooltip: 'Desfazer (ou toque com 2 dedos)',
                 icon: LucideIcons.undo2,
                 onPressed: controller.canUndo ? controller.undo : null,

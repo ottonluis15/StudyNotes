@@ -157,7 +157,7 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
   }
 
   static bool _isInkBlockType(String type) =>
-      type == 'drawing' || type == 'page_ink';
+      type == 'drawing' || type == 'page_ink' || type == 'canvas_drawing';
 
   Future<List<NoteBlockRow>> getBlocksForNote(String noteId) =>
       transaction(() async {
@@ -392,6 +392,7 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
             blocks.any(
               (b) =>
                   b.type == 'drawing' ||
+                  (b.type == 'canvas_drawing' && b.strokes.isNotEmpty) ||
                   (b.type == 'page_ink' && b.strokes.isNotEmpty),
             ),
           ),

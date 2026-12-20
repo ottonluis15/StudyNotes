@@ -153,7 +153,15 @@ void main() {
       await tester.tap(find.byTooltip('Atalhos do editor'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Todos os atalhos'), findsOneWidget);
-      expect(find.text('Ctrl/Cmd + B / I / U'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Ctrl/Cmd + B / I / U / E'),
+        120,
+        scrollable: find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(find.text('Ctrl/Cmd + B / I / U / E'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       editor.dispose();

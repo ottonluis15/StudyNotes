@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/layout/breakpoints.dart';
 import '../../editor/presentation/editor_shortcuts.dart';
 
 /// Página dedicada de Tutorial (usada via rota `/tutorial` no mobile).
@@ -77,6 +78,7 @@ class TutorialPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isCompact = Breakpoints.isCompact(context);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 820),
@@ -109,12 +111,14 @@ class TutorialPane extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                FilledButton.tonalIcon(
-                  onPressed: () => showEditorShortcutsDialog(context),
-                  icon: const Icon(LucideIcons.keyboard, size: 16),
-                  label: const Text('Atalhos (Ctrl+;)'),
-                ),
+                if (!isCompact) ...[
+                  const SizedBox(width: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: () => showEditorShortcutsDialog(context),
+                    icon: const Icon(LucideIcons.keyboard, size: 16),
+                    label: const Text('Atalhos (Ctrl+;)'),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 16),

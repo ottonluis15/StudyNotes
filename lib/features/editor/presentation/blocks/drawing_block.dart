@@ -13,15 +13,29 @@ import '../drawing/drawing_pad.dart';
 /// Permite escrita direta com caneta/mesa no próprio fluxo da nota ou abertura
 /// da lousa expandida ([DrawingPad]) com todas as ferramentas.
 class DrawingBlockBuilder extends BlockComponentBuilder {
-  DrawingBlockBuilder(this.editor);
+  DrawingBlockBuilder(
+    this.editor, {
+    this.lineSpacing,
+    this.onDetachToCanvas,
+  });
 
   final EditorState editor;
+
+  /// Quando informado (papel pautado/quadriculado/pontilhado), ajusta a altura
+  /// total do bloco legado para um múltiplo exato de [lineSpacing], mantendo o
+  /// texto abaixo alinhado às linhas.
+  final double? lineSpacing;
+
+  /// Converte o bloco inline legado em uma caixa de desenho livre na folha.
+  final Future<void> Function(Node node)? onDetachToCanvas;
 
   @override
   BlockComponentWidget build(BlockComponentContext context) => _DrawingBlock(
         key: context.node.key,
         node: context.node,
         editor: editor,
+        lineSpacing: lineSpacing,
+        onDetachToCanvas: onDetachToCanvas,
       );
 }
 
@@ -30,9 +44,13 @@ class _DrawingBlock extends BlockComponentStatefulWidget {
     super.key,
     required super.node,
     required this.editor,
+    this.lineSpacing,
+    this.onDetachToCanvas,
   }) : super(configuration: const BlockComponentConfiguration());
 
   final EditorState editor;
+  final double? lineSpacing;
+  final Future<void> Function(Node node)? onDetachToCanvas;
 
   @override
   State<_DrawingBlock> createState() => _DrawingBlockState();
@@ -274,154 +292,188 @@ class _DrawingBlockState extends State<_DrawingBlock> {
         ? _strokes
         : _strokes.where((s) => !_inlineErased.contains(s.id)).toList();
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          Row(
-            children: [
-              const SizedBox(width: 12),
-              Icon(Icons.gesture, color: theme.colorScheme.primary, size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Desenho', style: theme.textTheme.labelLarge),
-                    Text(
-                      _strokes.isEmpty
-                          ? 'Escreva com caneta ou toque em Desenhar'
-                          : '${_strokes.length} ${_strokes.length == 1 ? 'traço' : 'traços'} · ${_paper.label}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall
-                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-              FilledButton.tonal(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-                onPressed: _edit,
-                child: Text(_strokes.isEmpty ? 'Desenhar' : 'Editar desenho'),
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'Opções do desenho',
-                onSelected: (v) {
-                  if (v.startsWith('paper:')) {
-                    _setPaper(DrawingPaperStyle.fromKey(v.substring(6)));
-                  } else {
-                    unawaited(_change(v));
-                  }
-                },
-                itemBuilder: (_) => [
-                  for (final style in DrawingPaperStyle.values)
-                    PopupMenuItem(
-                      value: 'paper:${style.key}',
-                      child: Row(
+    final step = widget.lineSpacing;
+    const headerHeight = 36.0;
+    final previewMaxH = step != null && step > 0
+        ? math.max(
+            step * 4,
+            ((headerHeight + 256.0) / step).ceil() * step - headerHeight,
+          )
+        : 260.0;
+    final totalHeight = step != null && step > 0
+        ? headerHeight + previewMaxH
+        : null;
+
+    final previewWidget = Semantics(
+      label: 'Prévia do desenho',
+      button: true,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: previewMaxH),
+        child: LayoutBuilder(
+          builder: (context, limits) {
+            final maxH =
+                limits.maxHeight.isFinite ? limits.maxHeight : previewMaxH;
+            final scale = math.min(
+              limits.maxWidth / inkPage.width,
+              maxH / inkPage.height,
+            );
+            if (scale <= 0) return const SizedBox.shrink();
+            return Center(
+              child: SizedBox(
+                width: inkPage.width * scale,
+                height: inkPage.height * scale,
+                child: Listener(
+                  key: const ValueKey('inline-drawing-canvas'),
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (e) => _onInlineDown(e, scale),
+                  onPointerMove: (e) => _onInlineMove(e, scale),
+                  onPointerUp: (e) => _onInlineUp(e, scale),
+                  onPointerCancel: (e) {
+                    if (e.pointer == _inlinePointer) {
+                      setState(_resetInline);
+                    }
+                  },
+                  child: GestureDetector(
+                    onTap: () {
+                      if (_ignoreNextTap) {
+                        _ignoreNextTap = false;
+                        return;
+                      }
+                      unawaited(_edit());
+                    },
+                    child: ClipRect(
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          Icon(
-                            _paper == style ? Icons.check : Icons.grid_on,
-                            size: 16,
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: InkPagePainter(
+                                visibleStrokes,
+                                paper: _paper,
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 8),
-                          Text('Papel: ${style.label}'),
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _InlineLivePainter(
+                                repaint: _inlineTick,
+                                pathGetter: () => _inlineLivePath,
+                                color: _inlineColor,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'up',
-                    enabled: node.path.last > 0,
-                    child: const Text('Mover para cima'),
                   ),
-                  PopupMenuItem(
-                    value: 'down',
-                    enabled: node.path.last + 1 <
-                        (node.parent?.children.length ?? 0),
-                    child: const Text('Mover para baixo'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'remove',
-                    child: Text('Remover desenho'),
-                  ),
-                ],
+                ),
               ),
-            ],
-          ),
-          Semantics(
-            label: 'Prévia do desenho',
-            button: true,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 280),
-              child: LayoutBuilder(
-                builder: (context, limits) {
-                  final maxH = limits.maxHeight.isFinite
-                      ? limits.maxHeight
-                      : 260.0;
-                  final scale = math.min(
-                    limits.maxWidth / inkPage.width,
-                    maxH / inkPage.height,
-                  );
-                  if (scale <= 0) return const SizedBox.shrink();
-                  return Center(
-                    child: SizedBox(
-                      width: inkPage.width * scale,
-                      height: inkPage.height * scale,
-                      child: Listener(
-                        key: const ValueKey('inline-drawing-canvas'),
-                        behavior: HitTestBehavior.opaque,
-                        onPointerDown: (e) => _onInlineDown(e, scale),
-                        onPointerMove: (e) => _onInlineMove(e, scale),
-                        onPointerUp: (e) => _onInlineUp(e, scale),
-                        onPointerCancel: (e) {
-                          if (e.pointer == _inlinePointer) {
-                            setState(_resetInline);
-                          }
-                        },
-                        child: GestureDetector(
-                          onTap: () {
-                            if (_ignoreNextTap) {
-                              _ignoreNextTap = false;
-                              return;
-                            }
-                            unawaited(_edit());
-                          },
-                          child: ClipRect(
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                RepaintBoundary(
-                                  child: CustomPaint(
-                                    painter: InkPagePainter(
-                                      visibleStrokes,
-                                      paper: _paper,
-                                    ),
-                                  ),
-                                ),
-                                RepaintBoundary(
-                                  child: CustomPaint(
-                                    painter: _InlineLivePainter(
-                                      repaint: _inlineTick,
-                                      pathGetter: () => _inlineLivePath,
-                                      color: _inlineColor,
-                                    ),
-                                  ),
-                                ),
-                              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    return Container(
+      height: totalHeight,
+      margin: EdgeInsets.zero,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Container(
+            height: headerHeight,
+            padding: const EdgeInsets.only(left: 10, right: 2),
+            color: theme.colorScheme.surfaceContainerHighest
+                .withValues(alpha: 0.75),
+            child: Row(
+              children: [
+                Icon(Icons.gesture, color: theme.colorScheme.primary, size: 17),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Desenho',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 28),
+                  ),
+                  onPressed: _edit,
+                  child: Text(_strokes.isEmpty ? 'Desenhar' : 'Editar'),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Opções do desenho',
+                  padding: EdgeInsets.zero,
+                  iconSize: 18,
+                  onSelected: (v) {
+                    if (v == 'detach') {
+                      final cb = widget.onDetachToCanvas;
+                      if (cb != null) unawaited(cb(node));
+                    } else if (v.startsWith('paper:')) {
+                      _setPaper(DrawingPaperStyle.fromKey(v.substring(6)));
+                    } else {
+                      unawaited(_change(v));
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (widget.onDetachToCanvas != null) ...[
+                      const PopupMenuItem(
+                        value: 'detach',
+                        child: Text('Soltar na folha (mover/redimensionar)'),
+                      ),
+                      const PopupMenuDivider(),
+                    ],
+                    for (final style in DrawingPaperStyle.values)
+                      PopupMenuItem(
+                        value: 'paper:${style.key}',
+                        child: Row(
+                          children: [
+                            Icon(
+                              _paper == style ? Icons.check : Icons.grid_on,
+                              size: 16,
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            Text('Papel: ${style.label}'),
+                          ],
                         ),
                       ),
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'up',
+                      enabled: node.path.last > 0,
+                      child: const Text('Mover para cima'),
                     ),
-                  );
-                },
-              ),
+                    PopupMenuItem(
+                      value: 'down',
+                      enabled: node.path.last + 1 <
+                          (node.parent?.children.length ?? 0),
+                      child: const Text('Mover para baixo'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'remove',
+                      child: Text('Remover desenho'),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
+          if (totalHeight != null) Expanded(child: previewWidget) else previewWidget,
         ],
       ),
     );

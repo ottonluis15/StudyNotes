@@ -90,13 +90,16 @@ String _renderNoteMarkdown(ExportNote note) {
         case 'image':
         case 'canvas_image':
         case 'drawing':
+        case 'canvas_drawing':
         case 'page_ink':
           if (!note.assets.containsKey(b.asset)) {
             text = '';
             break;
           }
           final label = b.attributes['name'] as String? ??
-              (b.type == 'drawing' || b.type == 'page_ink'
+              (b.type == 'drawing' ||
+                      b.type == 'canvas_drawing' ||
+                      b.type == 'page_ink'
                   ? 'Desenho'
                   : 'Imagem');
           final caption = b.caption;

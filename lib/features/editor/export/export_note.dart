@@ -69,7 +69,8 @@ class ExportBlock {
       type.startsWith('heading_') ? int.parse(type.substring(8)) : 0;
 
   String? get asset => switch (type) {
-        'drawing' => 'media/desenho-${Uri.encodeComponent(row.id)}.png',
+        'drawing' || canvasDrawingBlockType =>
+          'media/desenho-${Uri.encodeComponent(row.id)}.png',
         pageInkBlockType => 'media/folha-${Uri.encodeComponent(row.id)}.png',
         'image' || canvasImageBlockType =>
           row.mediaId == null ? null : 'media/${row.mediaId}.png',
@@ -164,7 +165,7 @@ class ExportNote {
       final name = b.asset;
       if (name == null || assets.containsKey(name)) continue;
       late final ui.Image image;
-      if (b.type == 'drawing') {
+      if (b.type == 'drawing' || b.type == canvasDrawingBlockType) {
         final recorder = ui.PictureRecorder();
         final strokes = (b.attributes['ink'] as List? ?? const [])
             .cast<Map>()

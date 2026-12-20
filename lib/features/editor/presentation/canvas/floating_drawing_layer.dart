@@ -1,0 +1,601 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../domain/note_page_config.dart';
+import '../drawing/drawing_pad.dart';
+
+/// Camada de caixas de desenho livres sobre a folha unificada.
+/// Mantém os desenhos fora do fluxo de texto para nunca desalinhar linhas
+/// pautadas, oferecendo visual enxuto (só o desenho + barra superior fina),
+/// movimentação livre e redimensionamento pelos 4 cantos.
+class FloatingDrawingLayer extends StatefulWidget {
+  const FloatingDrawingLayer({
+    super.key,
+    required this.items,
+    required this.mode,
+    required this.pageWidth,
+    required this.pageHeight,
+    required this.selectedId,
+    required this.isCompact,
+    required this.onSelect,
+    required this.onChanged,
+    this.onRequestHeight,
+    this.autoOpenId,
+    this.onAutoOpened,
+  });
+
+  final List<FloatingDrawingItem> items;
+  final CanvasEditorMode mode;
+  final double pageWidth;
+  final double pageHeight;
+  final String? selectedId;
+  final bool isCompact;
+  final ValueChanged<String?> onSelect;
+  final ValueChanged<List<FloatingDrawingItem>> onChanged;
+  final ValueChanged<double>? onRequestHeight;
+  final String? autoOpenId;
+  final VoidCallback? onAutoOpened;
+
+  @override
+  State<FloatingDrawingLayer> createState() => _FloatingDrawingLayerState();
+}
+
+class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
+  FloatingDrawingItem? _draft;
+  String? _lastAutoOpenedId;
+  bool _editorOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkAutoOpen();
+  }
+
+  @override
+  void didUpdateWidget(covariant FloatingDrawingLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.autoOpenId != oldWidget.autoOpenId) {
+      _checkAutoOpen();
+    }
+  }
+
+  void _checkAutoOpen() {
+    final targetId = widget.autoOpenId;
+    if (targetId == null || targetId == _lastAutoOpenedId) return;
+    final target = widget.items.where((i) => i.id == targetId).firstOrNull;
+    if (target == null) return;
+    _lastAutoOpenedId = targetId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onAutoOpened?.call();
+      unawaited(_openPad(target));
+    });
+  }
+
+  void _commitItem(FloatingDrawingItem updated) {
+    final next = [
+      for (final item in widget.items)
+        if (item.id == updated.id) updated else item,
+    ];
+    setState(() => _draft = null);
+    widget.onChanged(next);
+    if (updated.y + updated.height + 120 > widget.pageHeight) {
+      widget.onRequestHeight?.call(updated.y + updated.height + 240);
+    }
+  }
+
+  void _deleteItem(String id) {
+    widget.onSelect(null);
+    widget.onChanged(widget.items.where((i) => i.id != id).toList());
+  }
+
+  Future<void> _openPad(FloatingDrawingItem item) async {
+    if (_editorOpen) return;
+    _editorOpen = true;
+    var latestStrokes = item.strokes;
+    var latestPaper = item.paper;
+    try {
+      FocusManager.instance.primaryFocus?.unfocus();
+      await showDialog<void>(
+        context: context,
+        useSafeArea: false,
+        builder: (_) => DrawingPad(
+          initial: latestStrokes,
+          initialPaper: latestPaper,
+          initialDrawWithFinger: widget.isCompact,
+          onChanged: (next) {
+            latestStrokes = List.unmodifiable(next);
+            final current =
+                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
+            _commitItem(current.copyWith(strokes: latestStrokes, paper: latestPaper));
+          },
+          onPaperChanged: (paper) {
+            latestPaper = paper;
+            final current =
+                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
+            _commitItem(current.copyWith(strokes: latestStrokes, paper: latestPaper));
+          },
+        ),
+      );
+    } finally {
+      _editorOpen = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.items.isEmpty) return const SizedBox.shrink();
+
+    final sorted = [...widget.items]
+      ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+    final interactive = widget.mode != CanvasEditorMode.draw;
+    final accent = Theme.of(context).colorScheme.primary;
+
+    return IgnorePointer(
+      ignoring: !interactive,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          for (final raw in sorted)
+            _buildItem(
+              _draft?.id == raw.id ? _draft! : raw,
+              accent,
+            ),
+        ],
+      ),
+    );
+  }
+
+  static const double _handlePad = 24.0;
+  static const double _topBarHeight = 32.0;
+
+  Widget _buildItem(FloatingDrawingItem item, Color accent) {
+    final selected = widget.selectedId == item.id;
+
+    return Positioned(
+      left: item.x - _handlePad,
+      top: item.y - _topBarHeight - _handlePad,
+      width: item.width + _handlePad * 2,
+      child: _FloatingDrawingNode(
+        key: ValueKey('floating-drw-${item.id}'),
+        item: item,
+        handlePad: _handlePad,
+        topBarHeight: _topBarHeight,
+        selected: selected,
+        accent: accent,
+        mode: widget.mode,
+        pageWidth: widget.pageWidth,
+        onTapSelect: () => widget.onSelect(selected ? null : item.id),
+        onEdit: () => unawaited(_openPad(item)),
+        onToggleLock: () => _commitItem(item.copyWith(locked: !item.locked)),
+        onDelete: () => _deleteItem(item.id),
+        onPreviewChange: (draft) => setState(() => _draft = draft),
+        onCommit: _commitItem,
+      ),
+    );
+  }
+}
+
+class _FloatingDrawingNode extends StatefulWidget {
+  const _FloatingDrawingNode({
+    super.key,
+    required this.item,
+    required this.handlePad,
+    required this.topBarHeight,
+    required this.selected,
+    required this.accent,
+    required this.mode,
+    required this.pageWidth,
+    required this.onTapSelect,
+    required this.onEdit,
+    required this.onToggleLock,
+    required this.onDelete,
+    required this.onPreviewChange,
+    required this.onCommit,
+  });
+
+  final FloatingDrawingItem item;
+  final double handlePad;
+  final double topBarHeight;
+  final bool selected;
+  final Color accent;
+  final CanvasEditorMode mode;
+  final double pageWidth;
+  final VoidCallback onTapSelect;
+  final VoidCallback onEdit;
+  final VoidCallback onToggleLock;
+  final VoidCallback onDelete;
+  final ValueChanged<FloatingDrawingItem> onPreviewChange;
+  final ValueChanged<FloatingDrawingItem> onCommit;
+
+  @override
+  State<_FloatingDrawingNode> createState() => _FloatingDrawingNodeState();
+}
+
+class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
+  FloatingDrawingItem? _dragStart;
+  FloatingDrawingItem? _latestDraft;
+  Offset _pointerStartGlobal = Offset.zero;
+
+  double _currentVisualScale() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || box.size.width == 0) return 1.0;
+    final transform = box.getTransformTo(null);
+    return math.max(0.2, transform.getMaxScaleOnAxis());
+  }
+
+  void _startMove(DragStartDetails details) {
+    if (widget.item.locked) return;
+    _dragStart = widget.item;
+    _latestDraft = null;
+    _pointerStartGlobal = details.globalPosition;
+    if (!widget.selected) widget.onTapSelect();
+  }
+
+  void _updateMove(DragUpdateDetails details) {
+    final origin = _dragStart;
+    if (origin == null || origin.locked) return;
+    final safeScale = _currentVisualScale();
+    final delta = (details.globalPosition - _pointerStartGlobal) / safeScale;
+    final nextX = (origin.x + delta.dx)
+        .clamp(0.0, math.max(0.0, widget.pageWidth - 48.0))
+        .toDouble();
+    final nextY = (origin.y + delta.dy).clamp(32.0, 23000.0).toDouble();
+    final updated = origin.copyWith(x: nextX, y: nextY);
+    _latestDraft = updated;
+    widget.onPreviewChange(updated);
+  }
+
+  void _startResize(DragStartDetails details) {
+    if (widget.item.locked) return;
+    _dragStart = widget.item;
+    _latestDraft = null;
+    _pointerStartGlobal = details.globalPosition;
+  }
+
+  void _updateResize(
+    DragUpdateDetails details, {
+    required bool left,
+    required bool top,
+  }) {
+    final origin = _dragStart;
+    if (origin == null || origin.locked) return;
+    final safeScale = _currentVisualScale();
+    final delta = (details.globalPosition - _pointerStartGlobal) / safeScale;
+    final dx = left ? -delta.dx : delta.dx;
+    final dy = top ? -delta.dy : delta.dy;
+    final maxW = math.max(160.0, widget.pageWidth - 24.0);
+    final nextW = (origin.width + dx).clamp(160.0, maxW).toDouble();
+    final nextH = (origin.height + dy).clamp(120.0, 1200.0).toDouble();
+    final nextX = left
+        ? (origin.x + (origin.width - nextW))
+            .clamp(0.0, math.max(0.0, widget.pageWidth - 48.0))
+            .toDouble()
+        : origin.x;
+    final nextY = top
+        ? (origin.y + (origin.height - nextH)).clamp(32.0, 23000.0).toDouble()
+        : origin.y;
+    final updated =
+        origin.copyWith(x: nextX, y: nextY, width: nextW, height: nextH);
+    _latestDraft = updated;
+    widget.onPreviewChange(updated);
+  }
+
+  void _endDrag() {
+    if (_dragStart == null) return;
+    final committed = _latestDraft ?? widget.item;
+    _dragStart = null;
+    _latestDraft = null;
+    widget.onCommit(committed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final pad = widget.handlePad;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final borderColor = widget.selected
+        ? widget.accent
+        : scheme.outlineVariant.withValues(alpha: 0.75);
+
+    return SizedBox(
+      width: item.width + pad * 2,
+      height: widget.topBarHeight + item.height + pad * 2,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: pad,
+            top: pad,
+            width: item.width,
+            height: widget.topBarHeight + item.height,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: borderColor,
+                  width: widget.selected ? 2.0 : 1.0,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: widget.selected ? 0.14 : 0.06,
+                    ),
+                    blurRadius: widget.selected ? 12 : 6,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(9),
+                child: Column(
+                  children: [
+                    // Parte de cima limpa: arrastar + editar + travar + excluir
+                    GestureDetector(
+                      key: ValueKey('floating-drw-handle-${item.id}'),
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onTap: widget.onTapSelect,
+                      onPanStart: _startMove,
+                      onPanUpdate: _updateMove,
+                      onPanEnd: (_) => _endDrag(),
+                      onPanCancel: _endDrag,
+                      child: Container(
+                        height: widget.topBarHeight,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest
+                              .withValues(alpha: 0.85),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: scheme.outlineVariant
+                                  .withValues(alpha: 0.45),
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              LucideIcons.gripHorizontal,
+                              size: 14,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                'Desenho',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              key: ValueKey('floating-drw-edit-${item.id}'),
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: widget.onEdit,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 3,
+                                ),
+                                child: Text(
+                                  item.strokes.isEmpty ? 'Desenhar' : 'Editar',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: item.locked
+                                  ? 'Destravar desenho'
+                                  : 'Travar desenho',
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                minWidth: 26,
+                                minHeight: 26,
+                              ),
+                              padding: EdgeInsets.zero,
+                              iconSize: 13,
+                              icon: Icon(
+                                item.locked
+                                    ? LucideIcons.lock
+                                    : LucideIcons.unlock,
+                                color: item.locked
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              onPressed: widget.onToggleLock,
+                            ),
+                            IconButton(
+                              tooltip: 'Excluir desenho',
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                minWidth: 26,
+                                minHeight: 26,
+                              ),
+                              padding: EdgeInsets.zero,
+                              iconSize: 13,
+                              icon: Icon(
+                                LucideIcons.trash2,
+                                color: scheme.error,
+                              ),
+                              onPressed: widget.onDelete,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // Área limpa exibindo só o desenho (escala vetorial nítida)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        dragStartBehavior: DragStartBehavior.down,
+                        onTap: () {
+                          if (widget.mode == CanvasEditorMode.text) {
+                            widget.onEdit();
+                          } else {
+                            widget.onTapSelect();
+                          }
+                        },
+                        onDoubleTap: widget.onEdit,
+                        onPanStart: widget.mode == CanvasEditorMode.objects
+                            ? _startMove
+                            : null,
+                        onPanUpdate: widget.mode == CanvasEditorMode.objects
+                            ? _updateMove
+                            : null,
+                        onPanEnd: widget.mode == CanvasEditorMode.objects
+                            ? (_) => _endDrag()
+                            : null,
+                        onPanCancel: widget.mode == CanvasEditorMode.objects
+                            ? _endDrag
+                            : null,
+                        child: ColoredBox(
+                          color: Colors.white,
+                          child: ClipRect(
+                            child: CustomPaint(
+                              size: Size.infinite,
+                              painter: InkPagePainter(
+                                item.strokes,
+                                paper: item.paper,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // 4 alças de canto com alvo tátil 44×44 dp para redimensionamento livre
+          if (widget.selected && !item.locked) ...[
+            _ResizeCorner(
+              key: ValueKey('floating-drw-resize-tl-${item.id}'),
+              left: pad - 22,
+              top: pad + widget.topBarHeight - 22,
+              cursor: SystemMouseCursors.resizeUpLeftDownRight,
+              accent: widget.accent,
+              onPanStart: _startResize,
+              onPanUpdate: (d) => _updateResize(d, left: true, top: true),
+              onPanEnd: (_) => _endDrag(),
+              onPanCancel: _endDrag,
+            ),
+            _ResizeCorner(
+              key: ValueKey('floating-drw-resize-tr-${item.id}'),
+              right: pad - 22,
+              top: pad + widget.topBarHeight - 22,
+              cursor: SystemMouseCursors.resizeUpRightDownLeft,
+              accent: widget.accent,
+              onPanStart: _startResize,
+              onPanUpdate: (d) => _updateResize(d, left: false, top: true),
+              onPanEnd: (_) => _endDrag(),
+              onPanCancel: _endDrag,
+            ),
+            _ResizeCorner(
+              key: ValueKey('floating-drw-resize-bl-${item.id}'),
+              left: pad - 22,
+              bottom: pad - 22,
+              cursor: SystemMouseCursors.resizeUpRightDownLeft,
+              accent: widget.accent,
+              onPanStart: _startResize,
+              onPanUpdate: (d) => _updateResize(d, left: true, top: false),
+              onPanEnd: (_) => _endDrag(),
+              onPanCancel: _endDrag,
+            ),
+            _ResizeCorner(
+              key: ValueKey('floating-drw-resize-br-${item.id}'),
+              right: pad - 22,
+              bottom: pad - 22,
+              cursor: SystemMouseCursors.resizeUpLeftDownRight,
+              accent: widget.accent,
+              onPanStart: _startResize,
+              onPanUpdate: (d) => _updateResize(d, left: false, top: false),
+              onPanEnd: (_) => _endDrag(),
+              onPanCancel: _endDrag,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ResizeCorner extends StatelessWidget {
+  const _ResizeCorner({
+    super.key,
+    this.left,
+    this.right,
+    this.top,
+    this.bottom,
+    required this.cursor,
+    required this.accent,
+    required this.onPanStart,
+    required this.onPanUpdate,
+    required this.onPanEnd,
+    required this.onPanCancel,
+  });
+
+  final double? left;
+  final double? right;
+  final double? top;
+  final double? bottom;
+  final MouseCursor cursor;
+  final Color accent;
+  final GestureDragStartCallback onPanStart;
+  final GestureDragUpdateCallback onPanUpdate;
+  final GestureDragEndCallback onPanEnd;
+  final GestureDragCancelCallback onPanCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: left,
+      right: right,
+      top: top,
+      bottom: bottom,
+      width: 44,
+      height: 44,
+      child: MouseRegion(
+        cursor: cursor,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onPanStart: onPanStart,
+          onPanUpdate: onPanUpdate,
+          onPanEnd: onPanEnd,
+          onPanCancel: onPanCancel,
+          child: Center(
+            child: Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: accent, width: 2.2),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 4,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

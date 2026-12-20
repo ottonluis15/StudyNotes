@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:ui' show PointerDeviceKind;
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
@@ -10,6 +9,7 @@ import 'package:study_notes/app/di/providers.dart';
 import 'package:study_notes/data/local/database.dart';
 import 'package:study_notes/features/editor/application/document_mapper.dart';
 import 'package:study_notes/features/editor/domain/ink_stroke.dart';
+import 'package:study_notes/features/editor/domain/note_page_config.dart';
 import 'package:study_notes/features/editor/presentation/drawing/drawing_pad.dart';
 import 'package:study_notes/features/editor/presentation/note_editor_pane.dart';
 
@@ -108,17 +108,17 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds:1));
     final blocks=await db.noteDao.getBlocksForNote(noteId);
-    final drawing=blocks.singleWhere((b)=>b.type=='drawing');
+    final drawing=blocks.singleWhere((b)=>b.type==canvasDrawingBlockType);
     final saved=jsonDecode(drawing.contentJson)['ink'] as List;
     expect(saved.length,1);
     expect(InkStroke.read(saved.first as Map).points.length,greaterThan(1));
     expect((await db.noteDao.watchNoteById(noteId).first)!.hasDrawings,isTrue);
     final copy=await db.noteDao.duplicateNote(noteId);
-    final restored=DocumentMapper.fromBlockRows(await db.noteDao.getBlocksForNote(copy));
-    expect(restored.root.children.singleWhere((n)=>n.type==drawingNodeType).attributes['ink'],saved);
+    final copyCanvas=DocumentMapper.extractCanvasState(await db.noteDao.getBlocksForNote(copy));
+    expect(copyCanvas.floatingDrawings.single.strokes.length,1);
     await db.noteDao.saveNoteBlocks(noteId:noteId,blocks:[],previewText:'');
     expect((await db.noteDao.watchNoteById(noteId).first)!.hasDrawings,isFalse);
-    final copyBlock=(await db.noteDao.getBlocksForNote(copy)).singleWhere((b)=>b.type=='drawing');
+    final copyBlock=(await db.noteDao.getBlocksForNote(copy)).singleWhere((b)=>b.type==canvasDrawingBlockType);
     expect(copyBlock.id,isNot(drawing.id));
     expect(jsonDecode(copyBlock.contentJson)['ink'],saved);
     await tester.pump(const Duration(seconds:1));

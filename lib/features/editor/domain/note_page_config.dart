@@ -14,6 +14,7 @@ const double kUnifiedLandscapeMinHeight = 860.0;
 const String pageConfigBlockType = 'page_config';
 const String pageSheetBlockType = 'page_sheet';
 const String canvasImageBlockType = 'canvas_image';
+const String canvasDrawingBlockType = 'canvas_drawing';
 const String pageInkBlockType = 'page_ink';
 
 /// Orientação da folha (Retrato / Paisagem).
@@ -316,6 +317,95 @@ class FloatingImageItem {
   }
 }
 
+/// Caixa de desenho livre posicionada em coordenadas lógicas da folha.
+/// Ao ficar fora do fluxo de texto, nunca desalinha as linhas pautadas.
+@immutable
+class FloatingDrawingItem {
+  const FloatingDrawingItem({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    this.zIndex = 0,
+    this.locked = false,
+    this.paper = DrawingPaperStyle.blank,
+    this.strokes = const [],
+  });
+
+  final String id;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+  final int zIndex;
+  final bool locked;
+  final DrawingPaperStyle paper;
+  final List<InkStroke> strokes;
+
+  Rect get rect => Rect.fromLTWH(x, y, width, height);
+
+  FloatingDrawingItem copyWith({
+    String? id,
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    int? zIndex,
+    bool? locked,
+    DrawingPaperStyle? paper,
+    List<InkStroke>? strokes,
+  }) {
+    return FloatingDrawingItem(
+      id: id ?? this.id,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      zIndex: zIndex ?? this.zIndex,
+      locked: locked ?? this.locked,
+      paper: paper ?? this.paper,
+      strokes: strokes ?? this.strokes,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'x': x,
+        'y': y,
+        'w': width,
+        'h': height,
+        'zIndex': zIndex,
+        'locked': locked,
+        'paper': paper.key,
+      };
+
+  static FloatingDrawingItem? fromBlock(String id, Map<String, dynamic> map) {
+    final w = ((map['w'] as num?)?.toDouble() ?? 360.0)
+        .clamp(120.0, kUnifiedLandscapeWidth - 24.0);
+    final h = ((map['h'] as num?)?.toDouble() ?? 260.0).clamp(90.0, 1200.0);
+    final strokes = <InkStroke>[];
+    for (final raw in map['ink'] as List? ?? const []) {
+      if (raw is Map) {
+        try {
+          strokes.add(InkStroke.read(raw));
+        } catch (_) {}
+      }
+    }
+    return FloatingDrawingItem(
+      id: id,
+      x: ((map['x'] as num?)?.toDouble() ?? 40.0)
+          .clamp(0.0, kUnifiedLandscapeWidth - 48.0),
+      y: ((map['y'] as num?)?.toDouble() ?? 160.0).clamp(0.0, 24000.0),
+      width: w,
+      height: h,
+      zIndex: (map['zIndex'] as num?)?.toInt() ?? 0,
+      locked: map['locked'] == true,
+      paper: DrawingPaperStyle.fromKey(map['paper']),
+      strokes: List.unmodifiable(strokes),
+    );
+  }
+}
+
 /// Folha adicional (Folha 2, Folha 3, ...) dentro da mesma nota.
 @immutable
 class NotePageSheet {
@@ -324,6 +414,7 @@ class NotePageSheet {
     required this.inkBlockId,
     this.pageConfig = const NotePageConfig(),
     this.floatingImages = const [],
+    this.floatingDrawings = const [],
     this.pageStrokes = const [],
     this.documentJson,
   });
@@ -332,6 +423,7 @@ class NotePageSheet {
   final String inkBlockId;
   final NotePageConfig pageConfig;
   final List<FloatingImageItem> floatingImages;
+  final List<FloatingDrawingItem> floatingDrawings;
   final List<InkStroke> pageStrokes;
 
   /// Documento serializado do AppFlowyEditor pertencente a esta folha extra.
@@ -340,6 +432,7 @@ class NotePageSheet {
   NotePageSheet copyWith({
     NotePageConfig? pageConfig,
     List<FloatingImageItem>? floatingImages,
+    List<FloatingDrawingItem>? floatingDrawings,
     List<InkStroke>? pageStrokes,
     Map<String, dynamic>? documentJson,
   }) {
@@ -348,6 +441,7 @@ class NotePageSheet {
       inkBlockId: inkBlockId,
       pageConfig: pageConfig ?? this.pageConfig,
       floatingImages: floatingImages ?? this.floatingImages,
+      floatingDrawings: floatingDrawings ?? this.floatingDrawings,
       pageStrokes: pageStrokes ?? this.pageStrokes,
       documentJson: documentJson ?? this.documentJson,
     );
@@ -363,6 +457,7 @@ class NoteCanvasDocumentState {
     required this.inkBlockId,
     this.pageConfig = const NotePageConfig(),
     this.floatingImages = const [],
+    this.floatingDrawings = const [],
     this.pageStrokes = const [],
     this.extraPages = const [],
   });
@@ -371,6 +466,7 @@ class NoteCanvasDocumentState {
   final String inkBlockId;
   final NotePageConfig pageConfig;
   final List<FloatingImageItem> floatingImages;
+  final List<FloatingDrawingItem> floatingDrawings;
   final List<InkStroke> pageStrokes;
   final List<NotePageSheet> extraPages;
 
@@ -382,12 +478,16 @@ class NoteCanvasDocumentState {
   List<FloatingImageItem> floatingImagesAt(int index) =>
       index <= 0 ? floatingImages : extraPages[index - 1].floatingImages;
 
+  List<FloatingDrawingItem> floatingDrawingsAt(int index) =>
+      index <= 0 ? floatingDrawings : extraPages[index - 1].floatingDrawings;
+
   List<InkStroke> pageStrokesAt(int index) =>
       index <= 0 ? pageStrokes : extraPages[index - 1].pageStrokes;
 
   NoteCanvasDocumentState copyWith({
     NotePageConfig? pageConfig,
     List<FloatingImageItem>? floatingImages,
+    List<FloatingDrawingItem>? floatingDrawings,
     List<InkStroke>? pageStrokes,
     List<NotePageSheet>? extraPages,
   }) {
@@ -396,6 +496,7 @@ class NoteCanvasDocumentState {
       inkBlockId: inkBlockId,
       pageConfig: pageConfig ?? this.pageConfig,
       floatingImages: floatingImages ?? this.floatingImages,
+      floatingDrawings: floatingDrawings ?? this.floatingDrawings,
       pageStrokes: pageStrokes ?? this.pageStrokes,
       extraPages: extraPages ?? this.extraPages,
     );

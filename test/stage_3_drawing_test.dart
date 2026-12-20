@@ -392,7 +392,7 @@ void main() {
           editor.document.root.children[1].attributes['ink'] as List?;
       expect(savedInk, isNotNull);
       expect(savedInk!.length, 1);
-      expect(find.text('Editar desenho'), findsOneWidget);
+      expect(find.text('Editar'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump();

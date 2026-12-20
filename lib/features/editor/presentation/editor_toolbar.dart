@@ -73,6 +73,10 @@ class EditorToolbar extends StatelessWidget {
         );
 
     bool inlineActive(String key) {
+      if (key == AppFlowyRichTextKeys.code &&
+          editorState.isStickyStyleActive(key)) {
+        return true;
+      }
       if (selection == null || nodes.isEmpty) {
         return editorState.toggledStyle[key] == true;
       }
@@ -226,12 +230,14 @@ class EditorToolbar extends StatelessWidget {
               LucideIcons.minus,
               () => insertDividerBlock(editorState),
             ),
-            const _Sep(),
-            _IconBtn(
-              'Atalhos do editor',
-              LucideIcons.keyboard,
-              () => showEditorShortcutsDialog(context),
-            ),
+            if (!isCompact) ...[
+              const _Sep(),
+              _IconBtn(
+                'Atalhos do editor',
+                LucideIcons.keyboard,
+                () => showEditorShortcutsDialog(context),
+              ),
+            ],
           ],
         ),
       ),

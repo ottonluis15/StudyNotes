@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/layout/breakpoints.dart';
 import '../../sync/presentation/sync_settings_card.dart';
 import 'backup_card.dart';
 import 'settings_providers.dart';
@@ -16,6 +17,7 @@ class SettingsPage extends ConsumerWidget {
     final themeMode =
         ref.watch(themeModeProvider).valueOrNull ?? ThemeMode.system;
     final fontSize = ref.watch(editorFontSizeProvider);
+    final isCompact = Breakpoints.isCompact(context);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Configurações')),
@@ -105,51 +107,53 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 18),
-              const _SectionHeader(
-                  icon: LucideIcons.keyboard,
-                  title: 'Atalhos de teclado (Desktop)'),
-              const Card(
-                child: Column(
-                  children: [
-                    _ShortcutRow(
-                        'Mostrar todos os atalhos (global)', 'Ctrl / Cmd + ;'),
-                    Divider(),
-                    _ShortcutRow('Nova folha / Folha ant. e próx.',
-                        'Ctrl+Alt+N · Alt+PgUp/Dn'),
-                    Divider(),
-                    _ShortcutRow(
-                        'Busca rápida (Command Palette)', 'Ctrl / Cmd + K'),
-                    Divider(),
-                    _ShortcutRow(
-                        'Nova nota na matéria atual', 'Ctrl / Cmd + N'),
-                    Divider(),
-                    _ShortcutRow('Alternar modo foco', 'Ctrl / Cmd + \\'),
-                    Divider(),
-                    _ShortcutRow(
-                        'Modos Texto / Caneta / Mover', 'Alt + 1 / 2 / 3'),
-                    Divider(),
-                    _ShortcutRow('Zoom (+ / -) e Ajustar folha',
-                        'Ctrl / Cmd + + / - / 0'),
-                    Divider(),
-                    _ShortcutRow('Centralizar folha', 'Alt + C'),
-                    Divider(),
-                    _ShortcutRow(
-                        'Papel e cor de fundo', 'Ctrl / Cmd + Shift + P'),
-                    Divider(),
-                    _ShortcutRow(
-                        'Ferramentas no modo Caneta', 'P T L M · G · E · S · R'),
-                    Divider(),
-                    _ShortcutRow('Espessura / Girar imagem', '[ / ] · Q / E'),
-                    Divider(),
-                    _ShortcutRow('Negrito / Itálico / Sublinhado',
-                        'Ctrl / Cmd + B / I / U'),
-                    Divider(),
-                    _ShortcutRow(
-                        'Guia completo de atalhos', 'Ctrl / Cmd + /'),
-                  ],
+              if (!isCompact) ...[
+                const SizedBox(height: 18),
+                const _SectionHeader(
+                    icon: LucideIcons.keyboard,
+                    title: 'Atalhos de teclado (Desktop)'),
+                const Card(
+                  child: Column(
+                    children: [
+                      _ShortcutRow(
+                          'Mostrar todos os atalhos (global)', 'Ctrl / Cmd + ;'),
+                      Divider(),
+                      _ShortcutRow('Nova folha / Folha ant. e próx.',
+                          'Ctrl+Alt+N · Alt+PgUp/Dn'),
+                      Divider(),
+                      _ShortcutRow(
+                          'Busca rápida (Command Palette)', 'Ctrl / Cmd + K'),
+                      Divider(),
+                      _ShortcutRow(
+                          'Nova nota na matéria atual', 'Ctrl / Cmd + N'),
+                      Divider(),
+                      _ShortcutRow('Alternar modo foco', 'Ctrl / Cmd + \\'),
+                      Divider(),
+                      _ShortcutRow(
+                          'Modos Texto / Caneta / Mover', 'Alt + 1 / 2 / 3'),
+                      Divider(),
+                      _ShortcutRow('Zoom (+ / -) e Ajustar folha',
+                          'Ctrl / Cmd + + / - / 0'),
+                      Divider(),
+                      _ShortcutRow('Centralizar folha', 'Alt + C'),
+                      Divider(),
+                      _ShortcutRow(
+                          'Papel e cor de fundo', 'Ctrl / Cmd + Shift + P'),
+                      Divider(),
+                      _ShortcutRow(
+                          'Ferramentas no modo Caneta', 'P T L M · G · E · S · R'),
+                      Divider(),
+                      _ShortcutRow('Espessura / Girar imagem', '[ / ] · Q / E'),
+                      Divider(),
+                      _ShortcutRow('Negrito / Itálico / Sublinhado',
+                          'Ctrl / Cmd + B / I / U'),
+                      Divider(),
+                      _ShortcutRow(
+                          'Guia completo de atalhos', 'Ctrl / Cmd + /'),
+                    ],
+                  ),
                 ),
-              ),
+              ],
               const SizedBox(height: 18),
               const _SectionHeader(
                   icon: LucideIcons.cloud,

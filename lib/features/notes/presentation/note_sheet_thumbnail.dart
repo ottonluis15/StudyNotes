@@ -11,6 +11,7 @@ import '../../editor/domain/ink_stroke.dart';
 import '../../editor/domain/note_page_config.dart';
 import '../../editor/presentation/canvas/page_ink_layer.dart';
 import '../../editor/presentation/canvas/paper_background_painter.dart';
+import '../../editor/presentation/drawing/drawing_pad.dart';
 
 /// Resumo leve da 1ª folha de uma nota para renderizar miniaturas rápidas na
 /// Central da Matéria e na capa padrão da Página Inicial.
@@ -20,6 +21,7 @@ class NoteThumbnailSnapshot {
     required this.noteId,
     required this.pageConfig,
     required this.floatingImages,
+    this.floatingDrawings = const [],
     required this.pageStrokes,
     required this.pageCount,
     required this.excerptLines,
@@ -28,6 +30,7 @@ class NoteThumbnailSnapshot {
   final String noteId;
   final NotePageConfig pageConfig;
   final List<FloatingImageItem> floatingImages;
+  final List<FloatingDrawingItem> floatingDrawings;
   final List<InkStroke> pageStrokes;
   final int pageCount;
   final List<String> excerptLines;
@@ -54,6 +57,7 @@ final noteThumbnailProvider =
       noteId: key.noteId,
       pageConfig: canvas.pageConfig,
       floatingImages: canvas.floatingImages,
+      floatingDrawings: canvas.floatingDrawings,
       pageStrokes: canvas.pageStrokes,
       pageCount: canvas.totalPages,
       excerptLines: List.unmodifiable(lines),
@@ -104,6 +108,8 @@ class NoteSheetThumbnail extends ConsumerWidget {
                 ? snap.excerptLines
                 : (previewText.trim().isNotEmpty ? [previewText.trim()] : const <String>[]);
             final floating = snap?.floatingImages ?? const <FloatingImageItem>[];
+            final floatingDrawings =
+                snap?.floatingDrawings ?? const <FloatingDrawingItem>[];
             final strokes = snap?.pageStrokes ?? const <InkStroke>[];
 
             final previewW = cfg.pageWidth;
@@ -196,6 +202,23 @@ class NoteSheetThumbnail extends ConsumerWidget {
                                     ),
                                   );
                                 },
+                              ),
+                            ),
+                          ),
+                        ),
+                    for (final drw in floatingDrawings)
+                      if (drw.y < previewH + 120)
+                        Positioned(
+                          left: drw.x,
+                          top: drw.y,
+                          width: drw.width,
+                          height: drw.height,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: CustomPaint(
+                              painter: InkPagePainter(
+                                drw.strokes,
+                                paper: drw.paper,
                               ),
                             ),
                           ),

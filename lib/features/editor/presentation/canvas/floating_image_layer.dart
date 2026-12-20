@@ -223,6 +223,7 @@ class _FloatingImageNode extends StatefulWidget {
 class _FloatingImageNodeState extends State<_FloatingImageNode> {
   final GlobalKey _imageBoxKey = GlobalKey();
   FloatingImageItem? _dragStart;
+  FloatingImageItem? _latestDraft;
   Offset _pointerStartGlobal = Offset.zero;
   Offset _rotateCenterGlobal = Offset.zero;
   double _startAngle = 0;
@@ -241,6 +242,7 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
   void _startMove(DragStartDetails details) {
     if (widget.item.locked) return;
     _dragStart = widget.item;
+    _latestDraft = null;
     _pointerStartGlobal = details.globalPosition;
     _rotating = false;
   }
@@ -254,21 +256,26 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
         .clamp(0.0, math.max(0.0, widget.pageWidth - 48))
         .toDouble();
     final nextY = (origin.y + delta.dy).clamp(0.0, 23000.0).toDouble();
-    widget.onPreviewChange(origin.copyWith(x: nextX, y: nextY));
+    final updated = origin.copyWith(x: nextX, y: nextY);
+    _latestDraft = updated;
+    widget.onPreviewChange(updated);
   }
 
   void _endDrag() {
     if (_dragStart == null) return;
+    final committed = _latestDraft ?? widget.item;
     _dragStart = null;
+    _latestDraft = null;
     if (_rotating) {
       setState(() => _rotating = false);
     }
-    widget.onCommit(widget.item);
+    widget.onCommit(committed);
   }
 
   void _startResize(DragStartDetails details) {
     if (widget.item.locked) return;
     _dragStart = widget.item;
+    _latestDraft = null;
     _pointerStartGlobal = details.globalPosition;
     _rotating = false;
   }
@@ -306,9 +313,14 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
         ? (origin.y + (origin.height - nextH)).clamp(0.0, 23000.0)
         : origin.y;
 
-    widget.onPreviewChange(
-      origin.copyWith(x: nextX, y: nextY, width: nextW, height: nextH),
+    final updated = origin.copyWith(
+      x: nextX,
+      y: nextY,
+      width: nextW,
+      height: nextH,
     );
+    _latestDraft = updated;
+    widget.onPreviewChange(updated);
   }
 
   void _startRotate(DragStartDetails details) {
@@ -319,6 +331,7 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
       Offset(box.size.width / 2, box.size.height / 2),
     );
     _dragStart = widget.item;
+    _latestDraft = null;
     _rotateCenterGlobal = center;
     _startAngle = math.atan2(
       details.globalPosition.dy - center.dy,
@@ -348,7 +361,9 @@ class _FloatingImageNodeState extends State<_FloatingImageNode> {
     if ((nextRot - nearest).abs() < 5 * math.pi / 180) {
       nextRot = nearest;
     }
-    widget.onPreviewChange(origin.copyWith(rotation: nextRot));
+    final updated = origin.copyWith(rotation: nextRot);
+    _latestDraft = updated;
+    widget.onPreviewChange(updated);
   }
 
   int _normalizedDegrees(double radians) {

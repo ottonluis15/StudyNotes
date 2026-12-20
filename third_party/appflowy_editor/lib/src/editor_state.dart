@@ -153,9 +153,17 @@ class EditorState {
 
   /// Sets the selection of the editor.
   set selection(Selection? value) {
-    // clear the toggled style when the selection is changed.
+    // clear the toggled style when the selection is changed,
+    // preserving styles explicitly locked (sticky) by the user.
     if (selectionNotifier.value != value) {
+      final hadStyles = _toggledStyle.isNotEmpty;
       _toggledStyle.clear();
+      if (value != null && value.isCollapsed && _stickyStyles.isNotEmpty) {
+        _toggledStyle.addAll(_stickyStyles);
+      }
+      if (hadStyles || _toggledStyle.isNotEmpty) {
+        toggledStyleNotifier.value = {..._toggledStyle};
+      }
     }
 
     // reset slice flag
@@ -233,6 +241,25 @@ class EditorState {
       UnmodifiableMapView<String, dynamic>(_toggledStyle);
   final _toggledStyle = Attributes();
   late final toggledStyleNotifier = ValueNotifier<Attributes>(toggledStyle);
+
+  /// Styles explicitly locked by the user until toggled off (e.g. inline code).
+  final Map<String, bool> _stickyStyles = {};
+
+  bool isStickyStyleActive(String key) => _stickyStyles[key] == true;
+
+  void setStickyStyle(String key, bool enabled) {
+    if (enabled) {
+      _stickyStyles[key] = true;
+      updateToggledStyle(key, true);
+    } else {
+      _stickyStyles.remove(key);
+      updateToggledStyle(key, false);
+    }
+  }
+
+  void clearStickyStyle(String key) {
+    _stickyStyles.remove(key);
+  }
 
   void updateToggledStyle(String key, dynamic value) {
     _toggledStyle[key] = value;

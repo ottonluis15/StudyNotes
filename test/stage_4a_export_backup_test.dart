@@ -309,8 +309,15 @@ void main() {
         await LocalBackup(source, srcImages).create(backupFile);
       });
 
-      final previousPicker = FilePicker.platform;
-      addTearDown(() => FilePicker.platform = previousPicker);
+      FilePicker? previousPicker;
+      try {
+        previousPicker = FilePicker.platform;
+      } catch (_) {}
+      addTearDown(() {
+        if (previousPicker != null) {
+          FilePicker.platform = previousPicker;
+        }
+      });
       FilePicker.platform = _FakeBackupPicker(backupFile.path);
 
       await tester.pumpWidget(

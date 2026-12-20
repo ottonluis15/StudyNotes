@@ -194,8 +194,28 @@ extension TextTransforms on EditorState {
     }
 
     final nodes = getNodesInSelection(selection);
+    final isStickyKey = key == AppFlowyRichTextKeys.code;
     if (selection.isCollapsed) {
-      if (toggledStyle.containsKey(key)) {
+      if (isStickyKey) {
+        if (isStickyStyleActive(key) || toggledStyle[key] == true) {
+          setStickyStyle(key, false);
+        } else if (!toggledStyle.containsKey(key) && selection.startIndex > 0) {
+          final prevSelection = selection.copyWith(
+            start: selection.start.copyWith(
+              offset: max(selection.startIndex - 1, 0),
+            ),
+          );
+          final prevIsCode = nodes.allSatisfyInSelection(
+            prevSelection,
+            (delta) =>
+                delta.isNotEmpty &&
+                delta.everyAttributes((attributes) => attributes[key] == true),
+          );
+          setStickyStyle(key, !prevIsCode);
+        } else {
+          setStickyStyle(key, true);
+        }
+      } else if (toggledStyle.containsKey(key)) {
         updateToggledStyle(key, !toggledStyle[key]!);
       } else if (selection.startIndex == 0) {
         updateToggledStyle(key, true);
@@ -218,6 +238,9 @@ extension TextTransforms on EditorState {
         updateToggledStyle(key, !toggled);
       }
     } else {
+      if (isStickyKey) {
+        clearStickyStyle(key);
+      }
       final isHighlight = nodes.allSatisfyInSelection(selection, (delta) {
         return delta.everyAttributes(
           (attributes) => attributes[key] == true,

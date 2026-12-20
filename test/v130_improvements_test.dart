@@ -14,6 +14,7 @@ import 'package:study_notes/features/editor/domain/ink_stroke.dart';
 import 'package:study_notes/features/editor/domain/note_page_config.dart';
 import 'package:study_notes/features/editor/presentation/blocks/code_block_component.dart';
 import 'package:study_notes/features/editor/presentation/drawing/drawing_pad.dart';
+import 'package:study_notes/features/editor/presentation/editor_toolbar.dart';
 import 'package:study_notes/features/editor/presentation/note_editor_pane.dart';
 
 void main() {
@@ -226,16 +227,30 @@ void main() {
       expect(sheetBox.width, greaterThan(sheetBox.height));
 
       // 3. Botão de programação (Bloco de código) funciona no mobile
+      await tester.drag(find.byType(EditorToolbar), const Offset(-160, 0));
+      await tester.pumpAndSettle();
       final codeBtn = find.byTooltip('Bloco de código');
       await tester.ensureVisible(codeBtn);
+      await tester.pumpAndSettle();
       await tester.tap(codeBtn);
       await tester.pumpAndSettle();
       expect(find.byType(CodeBlockComponentWidget), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // 4. Inserir desenho no mobile abre o DrawingPad pronto para desenhar com o dedo
+      tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byType(EditorToolbar),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position
+          .jumpTo(0);
+      await tester.pumpAndSettle();
       final drawBtn = find.byTooltip('Inserir desenho');
       await tester.ensureVisible(drawBtn);
+      await tester.pumpAndSettle();
       await tester.tap(drawBtn);
       await tester.pumpAndSettle();
       expect(find.byType(DrawingPad), findsOneWidget);

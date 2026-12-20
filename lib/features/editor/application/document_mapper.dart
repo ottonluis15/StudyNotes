@@ -31,10 +31,11 @@ abstract final class DocumentMapper {
       type == pageConfigBlockType ||
       type == pageSheetBlockType ||
       type == canvasImageBlockType ||
+      type == canvasDrawingBlockType ||
       type == pageInkBlockType;
 
-  /// Extrai a configuração de papel, as imagens livres, a camada de tinta e
-  /// eventuais folhas adicionais (`page_sheet`) a partir de `note_blocks`.
+  /// Extrai a configuração de papel, as imagens livres, as caixas de desenho
+  /// livres, a camada de tinta e eventuais folhas adicionais (`page_sheet`).
   static NoteCanvasDocumentState extractCanvasState(List<NoteBlockRow> rows) {
     String? configId;
     var pageConfig = const NotePageConfig();
@@ -42,6 +43,7 @@ abstract final class DocumentMapper {
     final strokesByPage = <int, List<InkStroke>>{};
     final inkIdByPage = <int, String>{};
     final imagesByPage = <int, List<FloatingImageItem>>{};
+    final drawingsByPage = <int, List<FloatingDrawingItem>>{};
     final sheetMeta = <int, ({String id, NotePageConfig config, Map<String, dynamic>? docJson})>{};
 
     for (final row in rows) {
@@ -68,6 +70,13 @@ abstract final class DocumentMapper {
         if (item != null) {
           imagesByPage.putIfAbsent(pageIdx, () => []).add(item);
         }
+      } else if (row.type == canvasDrawingBlockType) {
+        final decoded = _safeDecodeMap(row.contentJson);
+        final pageIdx = (decoded['pageIndex'] as num?)?.toInt() ?? 0;
+        final item = FloatingDrawingItem.fromBlock(row.id, decoded);
+        if (item != null) {
+          drawingsByPage.putIfAbsent(pageIdx, () => []).add(item);
+        }
       } else if (row.type == pageInkBlockType) {
         final decoded = _safeDecodeMap(row.contentJson);
         final pageIdx = (decoded['pageIndex'] as num?)?.toInt() ?? 0;
@@ -89,6 +98,8 @@ abstract final class DocumentMapper {
 
     final page0Images = imagesByPage[0] ?? <FloatingImageItem>[]
       ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+    final page0Drawings = drawingsByPage[0] ?? <FloatingDrawingItem>[]
+      ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
 
     final sortedExtraIndices = sheetMeta.keys.toList()..sort();
     final extraPages = <NotePageSheet>[];
@@ -96,12 +107,15 @@ abstract final class DocumentMapper {
       final meta = sheetMeta[idx]!;
       final imgs = imagesByPage[idx] ?? <FloatingImageItem>[]
         ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+      final drws = drawingsByPage[idx] ?? <FloatingDrawingItem>[]
+        ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
       extraPages.add(
         NotePageSheet(
           id: meta.id,
           inkBlockId: inkIdByPage[idx] ?? _uuid.v7(),
           pageConfig: meta.config,
           floatingImages: List.unmodifiable(imgs),
+          floatingDrawings: List.unmodifiable(drws),
           pageStrokes: List.unmodifiable(strokesByPage[idx] ?? const []),
           documentJson: meta.docJson,
         ),
@@ -113,6 +127,7 @@ abstract final class DocumentMapper {
       inkBlockId: inkId ?? _uuid.v7(),
       pageConfig: pageConfig,
       floatingImages: List.unmodifiable(page0Images),
+      floatingDrawings: List.unmodifiable(page0Drawings),
       pageStrokes: List.unmodifiable(strokesByPage[0] ?? const []),
       extraPages: List.unmodifiable(extraPages),
     );
@@ -286,6 +301,21 @@ abstract final class DocumentMapper {
         );
       }
 
+      // 2b. Caixas de desenho livres sobre a Folha 1 (traços gravados em `drawing_strokes`)
+      for (var i = 0; i < canvas.floatingDrawings.length; i++) {
+        final drw = canvas.floatingDrawings[i];
+        blocks.add(
+          NoteBlockWriteModel(
+            id: drw.id,
+            type: canvasDrawingBlockType,
+            orderKey: '~01_drw_${i.toString().padLeft(4, '0')}',
+            contentJson: jsonEncode({...drw.toJson(), 'pageIndex': 0}),
+            plainText: '',
+            strokes: [for (final s in drw.strokes) s.attributes],
+          ),
+        );
+      }
+
       // 3. Camada de tinta unificada da Folha 1 (traços gravados em `drawing_strokes`)
       if (canvas.pageStrokes.isNotEmpty) {
         blocks.add(
@@ -341,6 +371,20 @@ abstract final class DocumentMapper {
                   '~10_s${pageKey}_01_img_${i.toString().padLeft(4, '0')}',
               contentJson: jsonEncode({...img.toJson(), 'pageIndex': pageIndex}),
               plainText: searchable,
+            ),
+          );
+        }
+        for (var i = 0; i < sheet.floatingDrawings.length; i++) {
+          final drw = sheet.floatingDrawings[i];
+          blocks.add(
+            NoteBlockWriteModel(
+              id: drw.id,
+              type: canvasDrawingBlockType,
+              orderKey:
+                  '~10_s${pageKey}_01_drw_${i.toString().padLeft(4, '0')}',
+              contentJson: jsonEncode({...drw.toJson(), 'pageIndex': pageIndex}),
+              plainText: '',
+              strokes: [for (final s in drw.strokes) s.attributes],
             ),
           );
         }
