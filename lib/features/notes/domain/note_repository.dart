@@ -1,4 +1,5 @@
 import '../../../data/local/daos/note_dao.dart';
+import 'folder_entity.dart';
 import 'note_entity.dart';
 
 /// Contrato de acesso às notas (listagem, organização e lixeira).
@@ -17,8 +18,26 @@ abstract interface class NoteRepository {
 
   Future<String> createNote({
     required String subjectId,
+    String? folderId,
     String title = 'Sem título',
   });
+
+  Stream<List<FolderEntity>> watchFolders(String subjectId);
+  Future<String> createFolder({
+    required String subjectId,
+    required String name,
+    String? colorHex,
+  });
+  Future<void> updateFolder({
+    required String folderId,
+    required String name,
+    String? colorHex,
+  });
+  Future<void> moveNoteToFolder({
+    required String noteId,
+    required String? folderId,
+  });
+  Future<void> deleteFolder(String folderId, {required bool deleteNotes});
 
   Future<void> renameNote(String noteId, String title);
   Future<void> moveNote({required String noteId, required String targetSubjectId});

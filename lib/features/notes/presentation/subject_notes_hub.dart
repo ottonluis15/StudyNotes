@@ -25,12 +25,15 @@ import '../../subjects/presentation/cover_drawing_dialog.dart';
 import '../../subjects/presentation/subjects_providers.dart';
 import '../../tags/presentation/tag_picker_dialog.dart';
 import '../../tags/presentation/tags_providers.dart';
+import '../domain/folder_entity.dart';
 import '../domain/note_entity.dart';
 import 'note_sheet_thumbnail.dart';
+import 'notes_providers.dart';
 
 /// Central visual em grade de uma matéria (inspirada em galerias como
 /// Procreate/GoodNotes), exibindo miniaturas reais da 1ª folha de cada nota,
-/// seleção múltipla, importação rápida de foto como nota e criação imediata.
+/// pastas internas, seleção múltipla, importação rápida de foto como nota e
+/// criação imediata.
 class SubjectNotesHub extends ConsumerStatefulWidget {
   const SubjectNotesHub({
     super.key,
@@ -39,6 +42,7 @@ class SubjectNotesHub extends ConsumerStatefulWidget {
     required this.onRetry,
     required this.onOpenNote,
     required this.onCreateNote,
+    this.onCreateNoteInFolder,
     this.leading,
     this.onBackToHome,
     this.onOpenSearch,
@@ -49,6 +53,7 @@ class SubjectNotesHub extends ConsumerStatefulWidget {
   final VoidCallback onRetry;
   final ValueChanged<NoteEntity> onOpenNote;
   final VoidCallback onCreateNote;
+  final ValueChanged<String?>? onCreateNoteInFolder;
   final Widget? leading;
   final VoidCallback? onBackToHome;
   final VoidCallback? onOpenSearch;
@@ -63,10 +68,29 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
   final TextEditingController _filterCtrl = TextEditingController();
   String _query = '';
   String? _selectedTagId;
+  String? _activeFolderId;
   bool _sortByTitle = false;
   bool _gridMode = true;
   bool _selecting = false;
   final Set<String> _selectedIds = {};
+
+  @override
+  void didUpdateWidget(covariant SubjectNotesHub oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.subject.id != widget.subject.id) {
+      _activeFolderId = null;
+      _selectedIds.clear();
+      _selecting = false;
+    }
+  }
+
+  void _triggerCreateNote() {
+    if (widget.onCreateNoteInFolder != null) {
+      widget.onCreateNoteInFolder!(_activeFolderId);
+    } else {
+      widget.onCreateNote();
+    }
+  }
 
   @override
   void dispose() {
@@ -74,15 +98,22 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
     super.dispose();
   }
 
-  List<NoteEntity> _applyFilters(List<NoteEntity> input) {
+  List<NoteEntity> _applyFilters(
+    List<NoteEntity> input, {
+    required bool filterByFolder,
+  }) {
     final q = _query.trim().toLowerCase();
     final filtered = input.where((n) {
+      if (filterByFolder && n.folderId != _activeFolderId) {
+        return false;
+      }
       if (_selectedTagId != null && !n.tags.any((t) => t.id == _selectedTagId)) {
         return false;
       }
       if (q.isEmpty) return true;
       return n.title.toLowerCase().contains(q) ||
           n.previewText.toLowerCase().contains(q) ||
+          (n.folderName?.toLowerCase().contains(q) ?? false) ||
           n.tags.any((t) => t.name.toLowerCase().contains(q));
     }).toList();
 
@@ -129,6 +160,7 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
       final stem = name.replaceFirst(RegExp(r'\.[^.]+$'), '').trim();
       final noteId = await ref.read(noteRepositoryProvider).createNote(
             subjectId: widget.subject.id,
+            folderId: _activeFolderId,
             title: stem.isEmpty ? 'Nota com imagem' : stem,
           );
       final aspect = (asset?.widthPx != null &&
@@ -264,24 +296,162 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
     );
   }
 
+  Future<void> _moveSelectedNotesToFolder() async {
+    if (_selectedIds.isEmpty) return;
+    final folders = ref.read(foldersBySubjectProvider(widget.subject.id)).valueOrNull ??
+        const <FolderEntity>[];
+    final choice = await _showMoveToFolderDialog(
+      context,
+      subjectName: widget.subject.name,
+      folders: folders,
+      currentFolderId: _activeFolderId,
+      onCreateFolder: () => _createFolder(returnId: true),
+    );
+    if (choice == null || !mounted) return;
+    final targetFolderId = choice == _kRootFolderSentinel ? null : choice;
+    final repo = ref.read(noteRepositoryProvider);
+    for (final id in _selectedIds.toList()) {
+      await repo.moveNoteToFolder(noteId: id, folderId: targetFolderId);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _selecting = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Notas movidas para a pasta.')),
+    );
+  }
+
+  Future<String?> _createFolder({bool returnId = false}) async {
+    final result = await _showFolderFormDialog(
+      context,
+      title: 'Nova pasta',
+      defaultColorHex: widget.subject.colorHex,
+    );
+    if (result == null || !mounted) return null;
+    final id = await ref.read(noteRepositoryProvider).createFolder(
+          subjectId: widget.subject.id,
+          name: result.name,
+          colorHex: result.colorHex,
+        );
+    return returnId ? id : null;
+  }
+
+  Future<void> _editFolder(FolderEntity folder) async {
+    final result = await _showFolderFormDialog(
+      context,
+      title: 'Editar pasta',
+      initialName: folder.name,
+      initialColorHex: folder.colorHex,
+      defaultColorHex: widget.subject.colorHex,
+    );
+    if (result == null || !mounted) return;
+    await ref.read(noteRepositoryProvider).updateFolder(
+          folderId: folder.id,
+          name: result.name,
+          colorHex: result.colorHex,
+        );
+  }
+
+  Future<void> _deleteFolder(FolderEntity folder) async {
+    final bool? deleteNotes;
+    if (folder.noteCount == 0) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Excluir "${folder.name}"?'),
+          content: const Text('Esta pasta está vazia e será removida.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Excluir'),
+            ),
+          ],
+        ),
+      );
+      deleteNotes = ok == true ? false : null;
+    } else {
+      deleteNotes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Excluir "${folder.name}"?'),
+          content: Text(
+            'Esta pasta contém ${folder.noteCount} '
+            '${folder.noteCount == 1 ? 'nota' : 'notas'}. '
+            'O que deseja fazer com ${folder.noteCount == 1 ? 'ela' : 'elas'}?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('Cancelar'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Manter notas na matéria'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Enviar tudo para lixeira'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (deleteNotes == null || !mounted) return;
+    await ref
+        .read(noteRepositoryProvider)
+        .deleteFolder(folder.id, deleteNotes: deleteNotes);
+    if (!mounted) return;
+    if (_activeFolderId == folder.id) {
+      setState(() => _activeFolderId = null);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          deleteNotes
+              ? 'Pasta "${folder.name}" e notas enviadas para a lixeira.'
+              : 'Pasta "${folder.name}" removida. As notas ficaram na matéria.',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isCompact = Breakpoints.isCompact(context);
     final tags = ref.watch(allTagsProvider).valueOrNull ?? const [];
+    final folders =
+        ref.watch(foldersBySubjectProvider(widget.subject.id)).valueOrNull ??
+            const <FolderEntity>[];
+    final activeFolder = _activeFolderId == null
+        ? null
+        : folders.where((f) => f.id == _activeFolderId).firstOrNull;
     final subjectColor = SubjectPalette.parseHex(widget.subject.colorHex);
 
     return Column(
       children: [
-        // Barra superior estilo galeria (nome à esquerda + pílula de ações + botão +)
+        // Barra superior estilo galeria (nome à esquerda + pílula de ações + pasta + botão +)
         Padding(
           padding: EdgeInsets.fromLTRB(
-            isCompact ? 12 : 16,
+            isCompact ? 8 : 14,
             12,
-            isCompact ? 12 : 16,
+            isCompact ? 8 : 14,
             6,
           ),
-          child: Row(
+          child: LayoutBuilder(
+            builder: (context, headerConstraints) {
+              final narrow = isCompact || headerConstraints.maxWidth < 480;
+              return Row(
             children: [
               if (widget.leading != null) ...[
                 widget.leading!,
@@ -291,13 +461,17 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                 IconButton(
                   tooltip: 'Voltar para Início (Matérias)',
                   visualDensity: VisualDensity.compact,
+                  constraints: narrow
+                      ? const BoxConstraints(minWidth: 32, minHeight: 32)
+                      : null,
+                  padding: narrow ? EdgeInsets.zero : null,
                   icon: const Icon(LucideIcons.arrowLeft, size: 19),
                   onPressed: widget.onBackToHome,
                 ),
                 const SizedBox(width: 2),
               ],
               Container(
-                padding: EdgeInsets.all(isCompact ? 6 : 7),
+                padding: EdgeInsets.all(narrow ? 6 : 7),
                 decoration: BoxDecoration(
                   color: subjectColor.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
@@ -305,23 +479,23 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                 child: Icon(
                   SubjectPalette.iconFor(widget.subject.iconKey),
                   color: subjectColor,
-                  size: isCompact ? 16 : 18,
+                  size: narrow ? 15 : 18,
                 ),
               ),
-              SizedBox(width: isCompact ? 8 : 10),
+              SizedBox(width: narrow ? 6 : 10),
               Expanded(
                 child: Text(
                   widget.subject.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: (isCompact
+                  style: (narrow
                           ? theme.textTheme.titleMedium
                           : theme.textTheme.titleLarge)
                       ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
-              SizedBox(width: isCompact ? 6 : 8),
-              // Pílula de ações rápidas (Selecionar · Capa · Foto) igual à referência
+              SizedBox(width: narrow ? 4 : 8),
+              // Pílula de ações rápidas (Selecionar · Capa · Foto)
               Flexible(
                 flex: 0,
                 child: Container(
@@ -335,7 +509,7 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                     ),
                   ),
                   padding: EdgeInsets.symmetric(
-                    horizontal: isCompact ? 2 : 4,
+                    horizontal: narrow ? 2 : 4,
                     vertical: 2,
                   ),
                   child: Row(
@@ -344,13 +518,13 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                       _HubPillAction(
                         label: _selecting ? 'Concluir' : 'Selecionar',
                         active: _selecting,
-                        compact: isCompact,
+                        compact: narrow,
                         onTap: () => setState(() {
                           _selecting = !_selecting;
                           if (!_selecting) _selectedIds.clear();
                         }),
                       ),
-                      if (!isCompact)
+                      if (!narrow)
                         _HubPillAction(
                           label: 'Capa',
                           onTap: () => unawaited(
@@ -363,29 +537,100 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                         ),
                       _HubPillAction(
                         label: 'Foto',
-                        compact: isCompact,
+                        compact: narrow,
                         onTap: () => unawaited(_importPhotoAsNote()),
                       ),
                     ],
                   ),
                 ),
               ),
-              SizedBox(width: isCompact ? 6 : 8),
+              SizedBox(width: narrow ? 2 : 6),
+              IconButton(
+                tooltip: 'Nova pasta',
+                visualDensity: VisualDensity.compact,
+                constraints: BoxConstraints(
+                  minWidth: narrow ? 30 : 40,
+                  minHeight: narrow ? 30 : 40,
+                ),
+                padding: EdgeInsets.zero,
+                icon: Icon(LucideIcons.folderPlus, size: narrow ? 17 : 20),
+                onPressed: () => unawaited(_createFolder()),
+              ),
+              SizedBox(width: narrow ? 2 : 4),
               Material(
                 color: theme.colorScheme.primary,
                 shape: const CircleBorder(),
                 child: IconButton(
                   tooltip: 'Nova nota (Ctrl+N)',
-                  visualDensity:
-                      isCompact ? VisualDensity.compact : VisualDensity.standard,
+                  visualDensity: VisualDensity.compact,
+                  constraints: BoxConstraints(
+                    minWidth: narrow ? 32 : 40,
+                    minHeight: narrow ? 32 : 40,
+                  ),
+                  padding: EdgeInsets.zero,
                   color: theme.colorScheme.onPrimary,
-                  icon: Icon(LucideIcons.plus, size: isCompact ? 18 : 20),
-                  onPressed: widget.onCreateNote,
+                  icon: Icon(LucideIcons.plus, size: narrow ? 18 : 20),
+                  onPressed: _triggerCreateNote,
                 ),
               ),
             ],
+          );
+            },
           ),
         ),
+        // Breadcrumb quando dentro de uma pasta
+        if (activeFolder != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+            child: Row(
+              children: [
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  icon: const Icon(LucideIcons.chevronLeft, size: 16),
+                  label: Text(widget.subject.name),
+                  onPressed: () => setState(() => _activeFolderId = null),
+                ),
+                const Text(' / '),
+                Icon(
+                  LucideIcons.folderOpen,
+                  size: 15,
+                  color: SubjectPalette.parseHex(
+                    activeFolder.colorHex ?? widget.subject.colorHex,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${activeFolder.name} (${activeFolder.noteCount})',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Renomear ou mudar cor da pasta',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(LucideIcons.pencil, size: 15),
+                  onPressed: () => unawaited(_editFolder(activeFolder)),
+                ),
+                IconButton(
+                  tooltip: 'Excluir pasta',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    LucideIcons.trash2,
+                    size: 15,
+                    color: theme.colorScheme.error,
+                  ),
+                  onPressed: () => unawaited(_deleteFolder(activeFolder)),
+                ),
+              ],
+            ),
+          ),
         // Barra contextual de seleção múltipla
         if (_selecting)
           Container(
@@ -415,9 +660,16 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                 TextButton.icon(
                   onPressed: _selectedIds.isEmpty
                       ? null
+                      : () => unawaited(_moveSelectedNotesToFolder()),
+                  icon: const Icon(LucideIcons.folder, size: 15),
+                  label: const Text('Pasta'),
+                ),
+                TextButton.icon(
+                  onPressed: _selectedIds.isEmpty
+                      ? null
                       : () => unawaited(_moveSelectedNotes()),
                   icon: const Icon(LucideIcons.folderInput, size: 15),
-                  label: const Text('Mover'),
+                  label: const Text('Matéria'),
                 ),
                 TextButton.icon(
                   onPressed: _selectedIds.isEmpty
@@ -546,17 +798,26 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
               onAction: widget.onRetry,
             ),
             data: (allNotes) {
-              final notes = _applyFilters(allNotes);
-              if (notes.isEmpty) {
-                final hasFilter = _query.isNotEmpty || _selectedTagId != null;
+              final hasFilter = _query.isNotEmpty || _selectedTagId != null;
+              final showFoldersSection =
+                  activeFolder == null && !hasFilter && folders.isNotEmpty;
+              final notes = _applyFilters(
+                allNotes,
+                filterByFolder: !hasFilter || activeFolder != null,
+              );
+              if (notes.isEmpty && !showFoldersSection) {
                 return EmptyState(
                   icon: hasFilter ? LucideIcons.searchX : LucideIcons.fileText,
                   title: hasFilter
                       ? 'Nenhuma nota encontrada'
-                      : 'Nenhuma nota em ${widget.subject.name}',
+                      : (activeFolder != null
+                          ? 'Pasta "${activeFolder.name}" vazia'
+                          : 'Nenhuma nota em ${widget.subject.name}'),
                   subtitle: hasFilter
                       ? 'Tente limpar a busca ou trocar o filtro de tag.'
-                      : 'Toque no botão + para criar a primeira nota desta matéria.',
+                      : (activeFolder != null
+                          ? 'Toque no botão + para criar uma nota dentro desta pasta.'
+                          : 'Toque no botão + para criar a primeira nota desta matéria.'),
                   actionLabel: hasFilter ? 'Limpar filtros' : 'Criar nota',
                   onAction: hasFilter
                       ? () {
@@ -566,28 +827,79 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                             _selectedTagId = null;
                           });
                         }
-                      : widget.onCreateNote,
+                      : _triggerCreateNote,
                 );
               }
 
-              if (!_gridMode) {
-                return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 84),
-                  itemCount: notes.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) => _HubNoteListTile(
-                    note: notes[i],
-                    selecting: _selecting,
-                    selected: _selectedIds.contains(notes[i].id),
-                    onTap: () => _onCardTap(notes[i]),
-                    onLongPress: () => _toggleSelection(notes[i].id),
-                    onAction: (a) => unawaited(_handleNoteAction(a, notes[i])),
+              Widget? foldersHeader;
+              if (showFoldersSection) {
+                foldersHeader = Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Pastas',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (final folder in folders)
+                            _FolderCard(
+                              folder: folder,
+                              fallbackColorHex: widget.subject.colorHex,
+                              onTap: () =>
+                                  setState(() => _activeFolderId = folder.id),
+                              onEdit: () => unawaited(_editFolder(folder)),
+                              onDelete: () => unawaited(_deleteFolder(folder)),
+                            ),
+                        ],
+                      ),
+                      if (notes.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          'Notas na matéria',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 );
               }
 
+              if (!_gridMode) {
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(0, 4, 0, 84),
+                  children: [
+                    if (foldersHeader != null) foldersHeader,
+                    for (final n in notes)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: _HubNoteListTile(
+                          note: n,
+                          selecting: _selecting,
+                          selected: _selectedIds.contains(n.id),
+                          onTap: () => _onCardTap(n),
+                          onLongPress: () => _toggleSelection(n.id),
+                          onAction: (a) => unawaited(_handleNoteAction(a, n)),
+                        ),
+                      ),
+                  ],
+                );
+              }
+
               final scaler = MediaQuery.textScalerOf(context);
-              final labelBlockH = scaler.scale(14) * 3.0 + scaler.scale(12) * 1.5 + 16;
+              final labelBlockH =
+                  scaler.scale(14) * 3.0 + scaler.scale(12) * 1.5 + 16;
 
               return LayoutBuilder(
                 builder: (context, constraints) {
@@ -602,24 +914,38 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                   final tileW = (w - 32 - (cols - 1) * 18) / cols;
                   final thumbH = (tileW * 1.28).clamp(136.0, 260.0);
 
-                  return GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 84),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: cols,
-                      crossAxisSpacing: 18,
-                      mainAxisSpacing: 20,
-                      mainAxisExtent: thumbH + labelBlockH,
-                    ),
-                    itemCount: notes.length,
-                    itemBuilder: (_, i) => _HubNoteGridCard(
-                      note: notes[i],
-                      thumbHeight: thumbH,
-                      selecting: _selecting,
-                      selected: _selectedIds.contains(notes[i].id),
-                      onTap: () => _onCardTap(notes[i]),
-                      onLongPress: () => _toggleSelection(notes[i].id),
-                      onAction: (a) => unawaited(_handleNoteAction(a, notes[i])),
-                    ),
+                  return CustomScrollView(
+                    slivers: [
+                      if (foldersHeader != null)
+                        SliverToBoxAdapter(child: foldersHeader),
+                      if (notes.isNotEmpty)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 84),
+                          sliver: SliverGrid(
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: cols,
+                              crossAxisSpacing: 18,
+                              mainAxisSpacing: 20,
+                              mainAxisExtent: thumbH + labelBlockH,
+                            ),
+                            delegate: SliverChildBuilderDelegate(
+                              (_, i) => _HubNoteGridCard(
+                                note: notes[i],
+                                thumbHeight: thumbH,
+                                selecting: _selecting,
+                                selected: _selectedIds.contains(notes[i].id),
+                                onTap: () => _onCardTap(notes[i]),
+                                onLongPress: () =>
+                                    _toggleSelection(notes[i].id),
+                                onAction: (a) =>
+                                    unawaited(_handleNoteAction(a, notes[i])),
+                              ),
+                              childCount: notes.length,
+                            ),
+                          ),
+                        ),
+                    ],
                   );
                 },
               );
@@ -663,6 +989,24 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
           if (!mounted) return;
           final copy = await repo.watchNoteById(copyId).first;
           if (copy != null && mounted) widget.onOpenNote(copy);
+        case 'move_folder':
+          final folders = ref
+                  .read(foldersBySubjectProvider(note.subjectId))
+                  .valueOrNull ??
+              const <FolderEntity>[];
+          final choice = await _showMoveToFolderDialog(
+            context,
+            subjectName: widget.subject.name,
+            folders: folders,
+            currentFolderId: note.folderId,
+            onCreateFolder: () => _createFolder(returnId: true),
+          );
+          if (choice != null) {
+            await repo.moveNoteToFolder(
+              noteId: note.id,
+              folderId: choice == _kRootFolderSentinel ? null : choice,
+            );
+          }
         case 'move':
           final subjects =
               ref.read(activeSubjectsProvider).valueOrNull ?? const [];
@@ -741,7 +1085,7 @@ class _HubPillAction extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: compact ? 8 : 11,
+            horizontal: compact ? 6 : 11,
             vertical: compact ? 5 : 6,
           ),
           child: Text(
@@ -990,6 +1334,10 @@ class _HubNoteMenu extends StatelessWidget {
           child: Text(isPinned ? 'Desafixar' : 'Fixar nota'),
         ),
         const PopupMenuItem(value: 'duplicate', child: Text('Duplicar')),
+        const PopupMenuItem(
+          value: 'move_folder',
+          child: Text('Mover para pasta'),
+        ),
         const PopupMenuItem(value: 'move', child: Text('Mover para matéria')),
         const PopupMenuItem(value: 'tags', child: Text('Gerenciar tags')),
         const PopupMenuItem(value: 'pdf', child: Text('Exportar PDF')),
@@ -1062,6 +1410,290 @@ Future<String?> _showMoveNoteDialog(
                 },
               ),
             ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Cancelar'),
+        ),
+      ],
+    ),
+  );
+}
+
+const String _kRootFolderSentinel = '__root__';
+
+class _FolderCard extends StatelessWidget {
+  const _FolderCard({
+    required this.folder,
+    required this.fallbackColorHex,
+    required this.onTap,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final FolderEntity folder;
+  final String fallbackColorHex;
+  final VoidCallback onTap;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = SubjectPalette.parseHex(folder.colorHex ?? fallbackColorHex);
+    return SizedBox(
+      width: 210,
+      child: Material(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          key: ValueKey('folder-card-${folder.id}'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(LucideIcons.folder, size: 18, color: color),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        folder.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        '${folder.noteCount} ${folder.noteCount == 1 ? 'nota' : 'notas'}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Opções da pasta',
+                  padding: EdgeInsets.zero,
+                  iconSize: 16,
+                  onSelected: (v) {
+                    if (v == 'open') onTap();
+                    if (v == 'edit') onEdit();
+                    if (v == 'delete') onDelete();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'open', child: Text('Abrir pasta')),
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Text('Renomear ou cor'),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Excluir pasta'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<({String name, String? colorHex})?> _showFolderFormDialog(
+  BuildContext context, {
+  required String title,
+  String initialName = '',
+  String? initialColorHex,
+  required String defaultColorHex,
+}) {
+  return showDialog<({String name, String? colorHex})>(
+    context: context,
+    builder: (_) => _FolderFormDialog(
+      title: title,
+      initialName: initialName,
+      initialColorHex: initialColorHex,
+    ),
+  );
+}
+
+class _FolderFormDialog extends StatefulWidget {
+  const _FolderFormDialog({
+    required this.title,
+    required this.initialName,
+    this.initialColorHex,
+  });
+
+  final String title;
+  final String initialName;
+  final String? initialColorHex;
+
+  @override
+  State<_FolderFormDialog> createState() => _FolderFormDialogState();
+}
+
+class _FolderFormDialogState extends State<_FolderFormDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialName);
+  late String? _selectedColor = widget.initialColorHex;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final clean = _ctrl.text.trim();
+    if (clean.isEmpty) return;
+    Navigator.of(context).pop((name: clean, colorHex: _selectedColor));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const ValueKey('folder-name-input'),
+              controller: _ctrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Nome da pasta',
+                hintText: 'Ex.: Listas de exercícios, Revisão...',
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Cor da pasta',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('Da matéria'),
+                  visualDensity: VisualDensity.compact,
+                  selected: _selectedColor == null,
+                  onSelected: (_) => setState(() => _selectedColor = null),
+                ),
+                for (final hex in SubjectPalette.colorHexes)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => setState(() => _selectedColor = hex),
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: SubjectPalette.parseHex(hex),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: _selectedColor == hex
+                              ? Theme.of(context).colorScheme.primary
+                              : Colors.transparent,
+                          width: 2.5,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: const ValueKey('folder-save-btn'),
+          onPressed: _submit,
+          child: const Text('Salvar'),
+        ),
+      ],
+    );
+  }
+}
+
+Future<String?> _showMoveToFolderDialog(
+  BuildContext context, {
+  required String subjectName,
+  required List<FolderEntity> folders,
+  required String? currentFolderId,
+  required Future<String?> Function() onCreateFolder,
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Mover para pasta'),
+      content: SizedBox(
+        width: 320,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(LucideIcons.layoutGrid),
+                title: Text('Raiz de $subjectName'),
+                selected: currentFolderId == null,
+                onTap: () => Navigator.of(ctx).pop(_kRootFolderSentinel),
+              ),
+              for (final f in folders)
+                ListTile(
+                  leading: Icon(
+                    LucideIcons.folder,
+                    color: f.colorHex == null
+                        ? null
+                        : SubjectPalette.parseHex(f.colorHex!),
+                  ),
+                  title: Text(f.name),
+                  trailing: Text('${f.noteCount}'),
+                  selected: currentFolderId == f.id,
+                  onTap: () => Navigator.of(ctx).pop(f.id),
+                ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(LucideIcons.folderPlus),
+                title: const Text('Criar nova pasta...'),
+                onTap: () async {
+                  Navigator.of(ctx).pop(await onCreateFolder());
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(),

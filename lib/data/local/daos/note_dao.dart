@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/utils/fractional_index.dart';
 import '../../../features/editor/domain/ink_stroke.dart';
+import '../../../features/notes/domain/folder_entity.dart';
 import '../../../features/notes/domain/note_entity.dart';
 import '../../../features/tags/domain/tag_entity.dart';
 import '../database.dart';
@@ -40,6 +41,7 @@ class NoteBlockWriteModel {
 @DriftAccessor(
   tables: [
     NotesTable,
+    FoldersTable,
     SubjectsTable,
     NoteBlocksTable,
     TagsTable,
@@ -53,12 +55,14 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
   static const Uuid _uuid = Uuid();
 
   static const String _noteSelect = '''
-    SELECT n.id, n.subject_id, n.title, n.preview_text, n.has_drawings,
+    SELECT n.id, n.subject_id, n.folder_id, f.name AS folder_name,
+           n.title, n.preview_text, n.has_drawings,
            n.has_media, n.is_pinned, n.created_at, n.updated_at, n.deleted_at,
            s.name AS subject_name, s.color_hex AS subject_color_hex,
            CASE WHEN s.deleted_at IS NOT NULL THEN 1 ELSE 0 END AS subject_deleted
     FROM notes n
     INNER JOIN subjects s ON s.id = n.subject_id
+    LEFT JOIN folders f ON f.id = n.folder_id AND f.deleted_at IS NULL
   ''';
 
   Stream<List<NoteEntity>> watchNotes({
@@ -94,7 +98,13 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
     return customSelect(
       '$_noteSelect WHERE ${where.join(' AND ')} ORDER BY $orderSql',
       variables: vars,
-      readsFrom: {notesTable, subjectsTable, noteTagsTable, tagsTable},
+      readsFrom: {
+        notesTable,
+        foldersTable,
+        subjectsTable,
+        noteTagsTable,
+        tagsTable,
+      },
     ).watch().asyncMap((rows) async {
       final ids = rows.map((r) => r.read<String>('id')).toList();
       final tagsByNote = await _loadTagsForNoteIds(ids);
@@ -108,7 +118,13 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
     return customSelect(
       '$_noteSelect WHERE n.id = ? AND n.deleted_at IS NULL',
       variables: [Variable.withString(noteId)],
-      readsFrom: {notesTable, subjectsTable, noteTagsTable, tagsTable},
+      readsFrom: {
+        notesTable,
+        foldersTable,
+        subjectsTable,
+        noteTagsTable,
+        tagsTable,
+      },
     ).watchSingleOrNull().asyncMap((row) async {
       if (row == null) return null;
       final tags = await _loadTagsForNoteIds([noteId]);
@@ -120,7 +136,13 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
   Stream<List<NoteEntity>> watchTrashedNotes() {
     return customSelect(
       '$_noteSelect WHERE n.deleted_at IS NOT NULL ORDER BY n.deleted_at DESC',
-      readsFrom: {notesTable, subjectsTable, noteTagsTable, tagsTable},
+      readsFrom: {
+        notesTable,
+        foldersTable,
+        subjectsTable,
+        noteTagsTable,
+        tagsTable,
+      },
     ).watch().asyncMap((rows) async {
       final ids = rows.map((r) => r.read<String>('id')).toList();
       final tagsByNote = await _loadTagsForNoteIds(ids);
@@ -252,8 +274,229 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
     }
   }
 
+  /// Observa as subpastas ativas de uma matéria com contagem de notas ativas.
+  Stream<List<FolderEntity>> watchFolders(String subjectId) {
+    return customSelect(
+      '''
+      SELECT f.id, f.subject_id, f.name, f.color_hex, f.icon_key, f.sort_order,
+             f.created_at, f.updated_at,
+             (SELECT COUNT(*) FROM notes n
+              WHERE n.folder_id = f.id AND n.deleted_at IS NULL) AS note_count
+      FROM folders f
+      WHERE f.subject_id = ? AND f.deleted_at IS NULL
+      ORDER BY f.sort_order ASC, f.name COLLATE NOCASE ASC
+      ''',
+      variables: [Variable.withString(subjectId)],
+      readsFrom: {foldersTable, notesTable},
+    ).watch().map((rows) {
+      return rows
+          .map(
+            (r) => FolderEntity(
+              id: r.read<String>('id'),
+              subjectId: r.read<String>('subject_id'),
+              name: r.read<String>('name'),
+              colorHex: r.readNullable<String>('color_hex'),
+              iconKey: r.read<String>('icon_key'),
+              sortOrder: r.read<String>('sort_order'),
+              noteCount: r.read<int>('note_count'),
+              createdAt: DateTime.fromMillisecondsSinceEpoch(
+                r.read<int>('created_at'),
+                isUtc: true,
+              ),
+              updatedAt: DateTime.fromMillisecondsSinceEpoch(
+                r.read<int>('updated_at'),
+                isUtc: true,
+              ),
+            ),
+          )
+          .toList();
+    });
+  }
+
+  Future<String> createFolder({
+    required String subjectId,
+    required String name,
+    String? colorHex,
+    String iconKey = 'folder',
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw ArgumentError('O nome da pasta não pode ficar vazio.');
+    }
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final id = _uuid.v7();
+
+    await transaction(() async {
+      final last = await (select(foldersTable)
+            ..where((t) => t.subjectId.equals(subjectId) & t.deletedAt.isNull())
+            ..orderBy([(t) => OrderingTerm.desc(t.sortOrder)])
+            ..limit(1))
+          .getSingleOrNull();
+      final sortOrder = last == null
+          ? FractionalIndex.initial
+          : FractionalIndex.between(last.sortOrder, null);
+
+      await into(foldersTable).insert(
+        FoldersTableCompanion.insert(
+          id: id,
+          subjectId: subjectId,
+          name: cleanName,
+          colorHex: Value(colorHex),
+          iconKey: Value(iconKey),
+          sortOrder: sortOrder,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await db.enqueueOutbox(
+        entityType: 'folder',
+        entityId: id,
+        op: 'upsert',
+        payload: {
+          'id': id,
+          'subject_id': subjectId,
+          'name': cleanName,
+          'color_hex': colorHex,
+        },
+      );
+    });
+    return id;
+  }
+
+  Future<void> updateFolder({
+    required String folderId,
+    required String name,
+    String? colorHex,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw ArgumentError('O nome da pasta não pode ficar vazio.');
+    }
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await transaction(() async {
+      await (update(foldersTable)..where((t) => t.id.equals(folderId))).write(
+        FoldersTableCompanion(
+          name: Value(cleanName),
+          colorHex: Value(colorHex),
+          updatedAt: Value(now),
+        ),
+      );
+      await db.enqueueOutbox(
+        entityType: 'folder',
+        entityId: folderId,
+        op: 'upsert',
+        payload: {
+          'id': folderId,
+          'name': cleanName,
+          'color_hex': colorHex,
+          'updated_at': now,
+        },
+      );
+    });
+  }
+
+  /// Move uma nota para uma pasta da mesma matéria (ou `null` para raiz).
+  Future<void> moveNoteToFolder({
+    required String noteId,
+    required String? folderId,
+  }) async {
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await transaction(() async {
+      final note = await (select(notesTable)
+            ..where((t) => t.id.equals(noteId) & t.deletedAt.isNull()))
+          .getSingleOrNull();
+      if (note == null) return;
+      if (folderId != null) {
+        final folder = await (select(foldersTable)
+              ..where(
+                (t) =>
+                    t.id.equals(folderId) &
+                    t.subjectId.equals(note.subjectId) &
+                    t.deletedAt.isNull(),
+              ))
+            .getSingleOrNull();
+        if (folder == null) {
+          throw StateError('A pasta de destino não pertence a esta matéria.');
+        }
+      }
+      await (update(notesTable)..where((t) => t.id.equals(noteId))).write(
+        NotesTableCompanion(
+          folderId: Value(folderId),
+          updatedAt: Value(now),
+        ),
+      );
+      await db.enqueueOutbox(
+        entityType: 'note',
+        entityId: noteId,
+        op: 'upsert',
+        payload: {
+          'id': noteId,
+          'folder_id': folderId,
+          'updated_at': now,
+        },
+      );
+    });
+  }
+
+  /// Remove uma pasta. Se [deleteNotes] for `true`, envia as notas ativas da
+  /// pasta para a lixeira; caso contrário, move-as para a raiz da matéria.
+  Future<void> deleteFolder(
+    String folderId, {
+    required bool deleteNotes,
+  }) async {
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final batchId = _uuid.v7();
+    await transaction(() async {
+      final notes = await (select(notesTable)
+            ..where((t) => t.folderId.equals(folderId) & t.deletedAt.isNull()))
+          .get();
+      if (deleteNotes) {
+        for (final n in notes) {
+          await db.removeNoteFromFts(n.id);
+        }
+        await (update(notesTable)
+              ..where(
+                (t) => t.folderId.equals(folderId) & t.deletedAt.isNull(),
+              ))
+            .write(
+          NotesTableCompanion(
+            folderId: const Value(null),
+            deletedAt: Value(now),
+            deleteBatchId: Value(batchId),
+            updatedAt: Value(now),
+          ),
+        );
+      } else {
+        await (update(notesTable)
+              ..where(
+                (t) => t.folderId.equals(folderId) & t.deletedAt.isNull(),
+              ))
+            .write(
+          NotesTableCompanion(
+            folderId: const Value(null),
+            updatedAt: Value(now),
+          ),
+        );
+      }
+      await (update(foldersTable)..where((t) => t.id.equals(folderId))).write(
+        FoldersTableCompanion(
+          deletedAt: Value(now),
+          deleteBatchId: Value(batchId),
+          updatedAt: Value(now),
+        ),
+      );
+      await db.enqueueOutbox(
+        entityType: 'folder',
+        entityId: folderId,
+        op: 'delete',
+        payload: {'id': folderId, 'delete_notes': deleteNotes},
+      );
+    });
+  }
+
   Future<String> createNote({
     required String subjectId,
+    String? folderId,
     String title = 'Sem título',
   }) async {
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
@@ -268,10 +511,24 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
         throw StateError('A matéria selecionada não existe ou está na lixeira.');
       }
 
+      String? validFolderId;
+      if (folderId != null) {
+        final folder = await (select(foldersTable)
+              ..where(
+                (t) =>
+                    t.id.equals(folderId) &
+                    t.subjectId.equals(subjectId) &
+                    t.deletedAt.isNull(),
+              ))
+            .getSingleOrNull();
+        validFolderId = folder?.id;
+      }
+
       await into(notesTable).insert(
         NotesTableCompanion.insert(
           id: noteId,
           subjectId: subjectId,
+          folderId: Value(validFolderId),
           title: Value(cleanTitle),
           createdAt: now,
           updatedAt: now,
@@ -437,6 +694,7 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
       await (update(notesTable)..where((t) => t.id.equals(noteId))).write(
         NotesTableCompanion(
           subjectId: Value(targetSubjectId),
+          folderId: const Value(null),
           updatedAt: Value(now),
         ),
       );
@@ -485,6 +743,7 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
         NotesTableCompanion.insert(
           id: newNoteId,
           subjectId: src.subjectId,
+          folderId: Value(src.folderId),
           title: Value('${src.title} (cópia)'),
           previewText: Value(src.previewText),
           hasDrawings: Value(src.hasDrawings),
@@ -692,6 +951,8 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
       subjectId: r.read<String>('subject_id'),
       subjectName: r.read<String>('subject_name'),
       subjectColorHex: r.read<String>('subject_color_hex'),
+      folderId: r.readNullable<String>('folder_id'),
+      folderName: r.readNullable<String>('folder_name'),
       title: r.read<String>('title'),
       previewText: r.read<String>('preview_text'),
       hasDrawings: r.read<bool>('has_drawings'),

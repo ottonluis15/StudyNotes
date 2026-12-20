@@ -104,6 +104,60 @@ class InkFloatingToolbar extends StatelessWidget {
               onPressed: controller.deleteSelection,
             ),
           ],
+          if (controller.tool == PageInkTool.ruler) ...[
+            const _DividerV(),
+            for (final mode in RulerSnapMode.values)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+                child: ChoiceChip(
+                  label: Text(mode.label),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  selected: controller.rulerSnapMode == mode,
+                  onSelected: (_) => controller.setRulerSnapMode(mode),
+                ),
+              ),
+            if (controller.rulerSnapMode == RulerSnapMode.fixed) ...[
+              for (final deg in const [0.0, 30.0, 45.0, 60.0, 90.0])
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+                  child: ChoiceChip(
+                    label: Text('${deg.round()}°'),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    selected:
+                        (controller.rulerFixedAngleDeg - deg).abs() < 0.01,
+                    onSelected: (_) => controller.setRulerFixedAngleDeg(deg),
+                  ),
+                ),
+              _ToolBtn(
+                tooltip: 'Diminuir ângulo (-1°)',
+                icon: LucideIcons.minus,
+                onPressed: () => controller.setRulerFixedAngleDeg(
+                  controller.rulerFixedAngleDeg - 1.0,
+                ),
+              ),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Text(
+                    '${controller.rulerFixedAngleDeg.round()}°',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              _ToolBtn(
+                tooltip: 'Aumentar ângulo (+1°)',
+                icon: LucideIcons.plus,
+                onPressed: () => controller.setRulerFixedAngleDeg(
+                  controller.rulerFixedAngleDeg + 1.0,
+                ),
+              ),
+            ],
+          ],
           const _DividerV(),
           // Paleta rápida de cores
           for (final entry in PageInkController.palette.entries)
@@ -282,6 +336,12 @@ class InkFloatingToolbar extends StatelessWidget {
                 selected: controller.tool == PageInkTool.select,
                 onPressed: () => controller.setTool(PageInkTool.select),
               ),
+              _ToolBtn(
+                tooltip: 'Régua',
+                icon: LucideIcons.ruler,
+                selected: controller.tool == PageInkTool.ruler,
+                onPressed: () => controller.setTool(PageInkTool.ruler),
+              ),
               _ColorDot(
                 argb: controller.color,
                 tooltip: 'Escolher cor',
@@ -355,6 +415,60 @@ class InkFloatingToolbar extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (controller.tool == PageInkTool.ruler) ...[
+                  const SizedBox(height: 12),
+                  Text('Encaixe da régua', style: theme.textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final mode in RulerSnapMode.values)
+                        ChoiceChip(
+                          label: Text(mode.label),
+                          selected: controller.rulerSnapMode == mode,
+                          onSelected: (_) => controller.setRulerSnapMode(mode),
+                        ),
+                    ],
+                  ),
+                  if (controller.rulerSnapMode == RulerSnapMode.fixed) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (final deg in const [0.0, 30.0, 45.0, 60.0, 90.0])
+                          ChoiceChip(
+                            label: Text('${deg.round()}°'),
+                            visualDensity: VisualDensity.compact,
+                            selected:
+                                (controller.rulerFixedAngleDeg - deg).abs() <
+                                    0.01,
+                            onSelected: (_) =>
+                                controller.setRulerFixedAngleDeg(deg),
+                          ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        const Text('Ângulo fixo'),
+                        Expanded(
+                          child: Slider(
+                            value: controller.rulerFixedAngleDeg
+                                .clamp(-180.0, 180.0),
+                            min: -180.0,
+                            max: 180.0,
+                            divisions: 360,
+                            onChanged: (v) => controller
+                                .setRulerFixedAngleDeg(v.roundToDouble()),
+                          ),
+                        ),
+                        Text('${controller.rulerFixedAngleDeg.round()}°'),
+                      ],
+                    ),
+                  ],
+                ],
                 const SizedBox(height: 14),
                 Text('Cor', style: theme.textTheme.labelLarge),
                 const SizedBox(height: 8),

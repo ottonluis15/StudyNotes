@@ -45,26 +45,18 @@ String _url(String url) => url
     .replaceAll('>', '%3E')
     .replaceAll('\n', '%0A');
 
-String _renderNoteMarkdown(ExportNote note) {
-  final md = StringBuffer('# ${_escape(note.title)}\n\n');
-  if (note.tags.isNotEmpty) {
-    md.writeln(
-      'Tags: ${note.tags.map((t) => '#${_escape(t)}').join(', ')}\n',
-    );
-  }
-  for (final b in note.blocks) {
+void _writeBlockListMarkdown(
+  StringBuffer md,
+  List<ExportBlock> blocks,
+  ExportNote note,
+) {
+  for (final b in blocks) {
     var text =
         b.runs.isEmpty ? _escape(b.row.plainText) : b.runs.map(_run).join();
     if (b.heading > 0) {
       text = '${'#' * (b.heading + 1)} $text';
     } else {
       switch (b.type) {
-        case 'page_sheet':
-          final pageNum = ((b.attributes['pageIndex'] as num?)?.toInt() ?? 1) + 1;
-          final body = b.row.plainText.trim();
-          text = body.isEmpty
-              ? '---\n\n## Folha $pageNum'
-              : '---\n\n## Folha $pageNum\n\n${_escape(body)}';
         case 'divider':
           text = '---';
         case 'code':
@@ -108,10 +100,66 @@ String _renderNoteMarkdown(ExportNote note) {
               : '![${_escape(label)}](${b.asset})\n*${_escape(caption)}*';
       }
     }
+    if (text.isEmpty) continue;
     for (final line in text.split('\n')) {
       md.writeln(b.indent + line);
     }
     md.writeln();
+  }
+}
+
+String _renderNoteMarkdown(ExportNote note) {
+  final md = StringBuffer('# ${_escape(note.title)}\n\n');
+  if (note.tags.isNotEmpty) {
+    md.writeln(
+      'Tags: ${note.tags.map((t) => '#${_escape(t)}').join(', ')}\n',
+    );
+  }
+  final sheets = note.sheets.isNotEmpty
+      ? note.sheets
+      : [
+          ExportSheet(
+            pageIndex: 0,
+            pageConfig: note.pageConfig,
+            blocks: note.blocks,
+          ),
+        ];
+
+  for (var i = 0; i < sheets.length; i++) {
+    final sheet = sheets[i];
+    if (i > 0) {
+      md.writeln('---\n\n## Folha ${sheet.pageIndex + 1}\n');
+    }
+    _writeBlockListMarkdown(md, sheet.blocks, note);
+
+    for (final img in sheet.floatingImages) {
+      final key = ExportNote.imageAssetKey(img.mediaId);
+      if (!note.assets.containsKey(key)) continue;
+      final label = img.name.trim().isEmpty ? 'Imagem' : img.name.trim();
+      final caption = img.caption.trim();
+      md.writeln(
+        caption.isEmpty
+            ? '![${_escape(label)}]($key)\n'
+            : '![${_escape(label)}]($key)\n*${_escape(caption)}*\n',
+      );
+    }
+
+    for (final drw in sheet.floatingDrawings) {
+      final key = ExportNote.drawingAssetKey(drw.id);
+      if (!note.assets.containsKey(key)) continue;
+      md.writeln('![Desenho]($key)\n');
+      for (final tb in drw.textBoxes) {
+        if (tb.text.trim().isNotEmpty) {
+          md.writeln('> ${_escape(tb.text.trim())}\n');
+        }
+      }
+    }
+
+    if (sheet.pageInkStandaloneAsset case final String key) {
+      if (note.assets.containsKey(key)) {
+        md.writeln('![Anotações à mão]($key)\n');
+      }
+    }
   }
   return md.toString();
 }
@@ -163,7 +211,10 @@ ExportFile exportSubjectMarkdown(ExportSubject subject) {
   }
 
   archive.addFile(
-    ArchiveFile.bytes('README.md', Uint8List.fromList(utf8.encode(index.toString()))),
+    ArchiveFile.bytes(
+      'README.md',
+      Uint8List.fromList(utf8.encode(index.toString())),
+    ),
   );
   for (final asset in sharedAssets.entries) {
     archive.addFile(ArchiveFile.bytes(asset.key, asset.value));

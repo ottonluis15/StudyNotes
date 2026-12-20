@@ -1,7 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show
+        GestureBinding,
+        PointerDeviceKind,
+        PointerScrollEvent,
+        kMiddleMouseButton,
+        kPrimaryMouseButton,
+        kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -27,6 +34,15 @@ class DrawingPad extends StatefulWidget {
     this.onPaperChanged,
     this.initialBackgroundColorArgb = 0xFFFFFFFF,
     this.onBackgroundColorChanged,
+    this.initialHasShadow = false,
+    this.onHasShadowChanged,
+    this.initialHasBorder = true,
+    this.onHasBorderChanged,
+    this.initialBorderColorArgb = 0xFFCBD5E1,
+    this.onBorderColorChanged,
+    this.initialBorderWidth = 1.5,
+    this.onBorderWidthChanged,
+    this.sheetIsDark = false,
     this.initialTextBoxes = const [],
     this.onTextBoxesChanged,
     this.initialDrawWithFinger = false,
@@ -38,9 +54,26 @@ class DrawingPad extends StatefulWidget {
   final ValueChanged<DrawingPaperStyle>? onPaperChanged;
   final int initialBackgroundColorArgb;
   final ValueChanged<int>? onBackgroundColorChanged;
+  final bool initialHasShadow;
+  final ValueChanged<bool>? onHasShadowChanged;
+  final bool initialHasBorder;
+  final ValueChanged<bool>? onHasBorderChanged;
+  final int initialBorderColorArgb;
+  final ValueChanged<int>? onBorderColorChanged;
+  final double initialBorderWidth;
+  final ValueChanged<double>? onBorderWidthChanged;
+  final bool sheetIsDark;
   final List<DrawingTextBox> initialTextBoxes;
   final ValueChanged<List<DrawingTextBox>>? onTextBoxesChanged;
   final bool initialDrawWithFinger;
+
+  /// Determina se um fundo ARGB deve ser tratado como escuro, respeitando o
+  /// tema da folha quando o fundo for transparente (`alpha < 128`).
+  static bool isEffectivelyDark(int argb, {bool fallbackIsDark = false}) {
+    final alpha = (argb >>> 24) & 0xFF;
+    if (alpha < 128) return fallbackIsDark;
+    return Color(argb | 0xFF000000).computeLuminance() < 0.42;
+  }
 
   @override
   State<DrawingPad> createState() => _DrawingPadState();
@@ -53,14 +86,25 @@ class _DrawingPadState extends State<DrawingPad> {
   late final PageInkController _controller;
   late DrawingPaperStyle _paper = widget.initialPaper;
   late int _backgroundColorArgb = widget.initialBackgroundColorArgb;
+  late bool _hasShadow = widget.initialHasShadow;
+  late bool _hasBorder = widget.initialHasBorder;
+  late int _borderColorArgb = widget.initialBorderColorArgb;
+  late double _borderWidth = widget.initialBorderWidth.clamp(1.0, 6.0);
   late List<DrawingTextBox> _textBoxes =
       List.unmodifiable(widget.initialTextBoxes);
   String? _selectedTextBoxId;
   String? _editingTextBoxId;
 
+  final FocusNode _padFocusNode = FocusNode(debugLabel: 'drawing-pad-focus');
+  final GlobalKey _viewportKey = GlobalKey(debugLabel: 'drawing-pad-viewport');
   final TransformationController _viewCtrl = TransformationController();
   double _zoomScale = 1.0;
   Size _lastViewport = const Size(800, 500);
+
+  bool _panningWithMouse = false;
+  int? _mousePanPointer;
+  Offset _mousePanLastGlobal = Offset.zero;
+  bool _spacePressed = false;
 
   final Set<int> _activeTouchPointers = {};
   final Set<int> _activePenPointers = {};
@@ -88,6 +132,13 @@ class _DrawingPadState extends State<DrawingPad> {
     }
   }
 
+  void _requestPadFocus() {
+    if (!mounted || _editingTextBoxId != null) return;
+    if (!_padFocusNode.hasFocus) {
+      _padFocusNode.requestFocus();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -95,13 +146,27 @@ class _DrawingPadState extends State<DrawingPad> {
       initialStrokes: widget.initial,
       drawWithFinger: widget.initialDrawWithFinger,
     )..onStrokesCommitted = (next) => widget.onChanged(next);
+    _controller.addListener(_onControllerChangedForFocus);
     _viewCtrl.addListener(_onZoomChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _requestPadFocus());
+  }
+
+  void _onControllerChangedForFocus() {
+    if (_editingTextBoxId == null && mounted && !_padFocusNode.hasFocus) {
+      // Não rouba foco se algum diálogo/input modal estiver aberto.
+      final route = ModalRoute.of(context);
+      if (route?.isCurrent == true) {
+        _requestPadFocus();
+      }
+    }
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_onControllerChangedForFocus);
     _viewCtrl.removeListener(_onZoomChanged);
     _viewCtrl.dispose();
+    _padFocusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -117,16 +182,20 @@ class _DrawingPadState extends State<DrawingPad> {
     }
   }
 
-  void _setPadZoom(double targetScale, Size viewport) {
+  void _setPadZoom(
+    double targetScale,
+    Size viewport, {
+    Offset? focalPointInViewport,
+  }) {
     final clamped = targetScale.clamp(_minPadZoom, _maxPadZoom).toDouble();
-    if ((clamped - 1.0).abs() < 0.001) {
+    if ((clamped - 1.0).abs() < 0.001 && focalPointInViewport == null) {
       _resetPadZoom();
       return;
     }
     final oldScale = math.max(_minPadZoom, _scale2D(_viewCtrl.value));
     final tx = _viewCtrl.value.getTranslation();
-    final cx = viewport.width / 2.0;
-    final cy = viewport.height / 2.0;
+    final cx = focalPointInViewport?.dx ?? viewport.width / 2.0;
+    final cy = focalPointInViewport?.dy ?? viewport.height / 2.0;
     final sceneX = (cx - tx.x) / oldScale;
     final sceneY = (cy - tx.y) / oldScale;
     final nextX = cx - sceneX * clamped;
@@ -139,6 +208,32 @@ class _DrawingPadState extends State<DrawingPad> {
     }
   }
 
+  void _translatePadBy(Offset delta) {
+    final m = _viewCtrl.value.clone();
+    final t = m.getTranslation();
+    m.setTranslationRaw(t.x + delta.dx, t.y + delta.dy, 0.0);
+    _viewCtrl.value = m;
+  }
+
+  void _handleScrollSignal(PointerScrollEvent signal, Size viewport) {
+    final ctrlOrMeta = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    if (ctrlOrMeta) {
+      final box =
+          _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+      final focal = box != null && box.hasSize
+          ? box.globalToLocal(signal.position)
+          : Offset(viewport.width / 2.0, viewport.height / 2.0);
+      final factor = signal.scrollDelta.dy < 0 ? 1.12 : 1 / 1.12;
+      _setPadZoom(_zoomScale * factor, viewport, focalPointInViewport: focal);
+      return;
+    }
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final dx = shift ? -signal.scrollDelta.dy : -signal.scrollDelta.dx;
+    final dy = shift ? 0.0 : -signal.scrollDelta.dy;
+    _translatePadBy(Offset(dx, dy));
+  }
+
   void _resetPadZoom() {
     _viewCtrl.value = Matrix4.identity();
     if (mounted) {
@@ -146,22 +241,41 @@ class _DrawingPadState extends State<DrawingPad> {
     }
   }
 
-  void _openBackgroundPicker() {
-    unawaited(
-      showDrawingBackgroundSheet(
-        context,
-        currentPaper: _paper,
-        currentColorArgb: _backgroundColorArgb,
-        onPaperChanged: (style) {
-          if (mounted) setState(() => _paper = style);
-          widget.onPaperChanged?.call(style);
-        },
-        onColorChanged: (argb) {
-          if (mounted) setState(() => _backgroundColorArgb = argb);
-          widget.onBackgroundColorChanged?.call(argb);
-        },
-      ),
+  Future<void> _openBackgroundPicker() async {
+    await showDrawingBackgroundSheet(
+      context,
+      currentPaper: _paper,
+      currentColorArgb: _backgroundColorArgb,
+      currentHasShadow: _hasShadow,
+      currentHasBorder: _hasBorder,
+      currentBorderColorArgb: _borderColorArgb,
+      currentBorderWidth: _borderWidth,
+      onPaperChanged: (style) {
+        if (mounted) setState(() => _paper = style);
+        widget.onPaperChanged?.call(style);
+      },
+      onColorChanged: (argb) {
+        if (mounted) setState(() => _backgroundColorArgb = argb);
+        widget.onBackgroundColorChanged?.call(argb);
+      },
+      onHasShadowChanged: (v) {
+        if (mounted) setState(() => _hasShadow = v);
+        widget.onHasShadowChanged?.call(v);
+      },
+      onHasBorderChanged: (v) {
+        if (mounted) setState(() => _hasBorder = v);
+        widget.onHasBorderChanged?.call(v);
+      },
+      onBorderColorChanged: (argb) {
+        if (mounted) setState(() => _borderColorArgb = argb);
+        widget.onBorderColorChanged?.call(argb);
+      },
+      onBorderWidthChanged: (w) {
+        if (mounted) setState(() => _borderWidth = w);
+        widget.onBorderWidthChanged?.call(w);
+      },
     );
+    _requestPadFocus();
   }
 
   void _commitTextBoxes(List<DrawingTextBox> next) {
@@ -178,7 +292,10 @@ class _DrawingPadState extends State<DrawingPad> {
 
   void _addTextBox() {
     _finishEditingTextBox();
-    final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
+    final isDarkBg = DrawingPad.isEffectivelyDark(
+      _backgroundColorArgb,
+      fallbackIsDark: widget.sheetIsDark,
+    );
     final cascade = (_textBoxes.length % 6) * 28.0;
     final created = DrawingTextBox(
       id: InkStroke.uuid.v4(),
@@ -246,7 +363,7 @@ class _DrawingPadState extends State<DrawingPad> {
       setState(() {});
     }
 
-    FocusManager.instance.primaryFocus?.unfocus();
+    _requestPadFocus();
   }
 
   void _duplicateTextBox(DrawingTextBox box) {
@@ -312,6 +429,28 @@ class _DrawingPadState extends State<DrawingPad> {
         e.kind == PointerDeviceKind.invertedStylus) {
       _activePenPointers.add(e.pointer);
       _syncCanPan();
+    } else if (e.kind == PointerDeviceKind.mouse) {
+      final isRight = (e.buttons & kSecondaryMouseButton) != 0;
+      final isMiddle = (e.buttons & kMiddleMouseButton) != 0;
+      final isSpaceLeft = _spacePressed && (e.buttons & kPrimaryMouseButton) != 0;
+      if (isRight || isMiddle || isSpaceLeft) {
+        setState(() {
+          _panningWithMouse = true;
+          _mousePanPointer = e.pointer;
+          _mousePanLastGlobal = e.position;
+        });
+      }
+      if (_editingTextBoxId == null) {
+        _requestPadFocus();
+      }
+    }
+  }
+
+  void _trackPointerMove(PointerMoveEvent e) {
+    if (_panningWithMouse && e.pointer == _mousePanPointer) {
+      final delta = e.position - _mousePanLastGlobal;
+      _mousePanLastGlobal = e.position;
+      _translatePadBy(delta);
     }
   }
 
@@ -323,14 +462,35 @@ class _DrawingPadState extends State<DrawingPad> {
         e.kind == PointerDeviceKind.invertedStylus) {
       _activePenPointers.remove(e.pointer);
       _syncCanPan();
+    } else if (_panningWithMouse && e.pointer == _mousePanPointer) {
+      setState(() {
+        _panningWithMouse = false;
+        _mousePanPointer = null;
+      });
     }
+  }
+
+  KeyEventResult _handlePadKeyEvent(FocusNode node, KeyEvent event) {
+    if (_editingTextBoxId != null) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.space) {
+      final pressed = event is KeyDownEvent || event is KeyRepeatEvent;
+      if (_spacePressed != pressed && mounted) {
+        setState(() => _spacePressed = pressed);
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isCompact = Breakpoints.isCompact(context);
-    final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
+    final isDarkBg = DrawingPad.isEffectivelyDark(
+      _backgroundColorArgb,
+      fallbackIsDark: widget.sheetIsDark,
+    );
+    final isTranslucent = ((_backgroundColorArgb >>> 24) & 0xFF) < 255;
     final isEditingText = _editingTextBoxId != null;
 
     return CallbackShortcuts(
@@ -431,7 +591,10 @@ class _DrawingPadState extends State<DrawingPad> {
         },
       },
       child: Focus(
+        focusNode: _padFocusNode,
         autofocus: true,
+        canRequestFocus: true,
+        onKeyEvent: _handlePadKeyEvent,
         child: Scaffold(
           body: SafeArea(
             child: Column(
@@ -525,114 +688,190 @@ class _DrawingPadState extends State<DrawingPad> {
                         _lastCanScale = canScale;
 
                         return Stack(
+                          key: _viewportKey,
                           children: [
                             Positioned.fill(
-                              child: Listener(
-                                behavior: HitTestBehavior.translucent,
-                                onPointerDown: _trackPointerDown,
-                                onPointerUp: _trackPointerEnd,
-                                onPointerCancel: _trackPointerEnd,
-                                child: InteractiveViewer(
-                                  transformationController: _viewCtrl,
-                                  minScale: _minPadZoom,
-                                  maxScale: _maxPadZoom,
-                                  boundaryMargin:
-                                      const EdgeInsets.all(double.infinity),
-                                  panEnabled: canPan,
-                                  scaleEnabled: canScale,
-                                  child: SizedBox(
-                                    width: viewport.width,
-                                    height: viewport.height,
-                                    child: Center(
-                                      child: FittedBox(
-                                        fit: BoxFit.contain,
-                                        child: SizedBox(
-                                          width: inkPage.width,
-                                          height: inkPage.height,
-                                          child: ClipRect(
-                                            child: Stack(
-                                              fit: StackFit.expand,
-                                              children: [
-                                                RepaintBoundary(
-                                                  child: CustomPaint(
-                                                    painter: InkPagePainter(
-                                                      const [],
-                                                      paper: _paper,
-                                                      backgroundColorArgb:
-                                                          _backgroundColorArgb,
+                              child: MouseRegion(
+                                cursor: _panningWithMouse
+                                    ? SystemMouseCursors.grabbing
+                                    : (_spacePressed
+                                        ? SystemMouseCursors.grab
+                                        : MouseCursor.defer),
+                                child: Listener(
+                                  behavior: HitTestBehavior.translucent,
+                                  onPointerDown: _trackPointerDown,
+                                  onPointerMove: _trackPointerMove,
+                                  onPointerUp: _trackPointerEnd,
+                                  onPointerCancel: _trackPointerEnd,
+                                  onPointerSignal: (signal) {
+                                    if (signal is PointerScrollEvent) {
+                                      GestureBinding
+                                          .instance.pointerSignalResolver
+                                          .register(
+                                        signal,
+                                        (_) => _handleScrollSignal(
+                                          signal,
+                                          viewport,
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  child: InteractiveViewer(
+                                    transformationController: _viewCtrl,
+                                    minScale: _minPadZoom,
+                                    maxScale: _maxPadZoom,
+                                    boundaryMargin:
+                                        const EdgeInsets.all(double.infinity),
+                                    panEnabled: canPan,
+                                    scaleEnabled: canScale,
+                                    child: SizedBox(
+                                      width: viewport.width,
+                                      height: viewport.height,
+                                      child: Center(
+                                        child: FittedBox(
+                                          fit: BoxFit.contain,
+                                          child: Container(
+                                            width: inkPage.width,
+                                            height: inkPage.height,
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: _hasBorder
+                                                  ? Border.all(
+                                                      color: Color(
+                                                        _borderColorArgb,
+                                                      ),
+                                                      width: _borderWidth,
+                                                    )
+                                                  : null,
+                                              boxShadow: _hasShadow
+                                                  ? [
+                                                      BoxShadow(
+                                                        color: Colors.black
+                                                            .withValues(
+                                                          alpha: 0.24,
+                                                        ),
+                                                        blurRadius: 24,
+                                                        spreadRadius: 2,
+                                                        offset:
+                                                            const Offset(0, 8),
+                                                      ),
+                                                    ]
+                                                  : null,
+                                            ),
+                                            child: ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(9),
+                                              child: Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  if (isTranslucent)
+                                                    const RepaintBoundary(
+                                                      child: CustomPaint(
+                                                        painter:
+                                                            CheckerboardPainter(
+                                                          cellSize: 18,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: InkPagePainter(
+                                                        const [],
+                                                        paper: _paper,
+                                                        backgroundColorArgb:
+                                                            _backgroundColorArgb,
+                                                        fallbackIsDark:
+                                                            widget.sheetIsDark,
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
-                                                Listener(
-                                                  behavior: HitTestBehavior
-                                                      .translucent,
-                                                  onPointerDown: (_) {
-                                                    if (_editingTextBoxId !=
-                                                            null ||
-                                                        _selectedTextBoxId !=
-                                                            null) {
-                                                      _finishEditingTextBox(
-                                                        clearSelection: true,
+                                                  IgnorePointer(
+                                                    ignoring: _spacePressed ||
+                                                        _panningWithMouse,
+                                                    child: Listener(
+                                                      behavior: HitTestBehavior
+                                                          .translucent,
+                                                      onPointerDown: (_) {
+                                                        if (_editingTextBoxId !=
+                                                                null ||
+                                                            _selectedTextBoxId !=
+                                                                null) {
+                                                          _finishEditingTextBox(
+                                                            clearSelection:
+                                                                true,
+                                                          );
+                                                        }
+                                                        _requestPadFocus();
+                                                      },
+                                                      child: PageInkLayer(
+                                                        listenerKey:
+                                                            const ValueKey(
+                                                          'drawing-input',
+                                                        ),
+                                                        controller: _controller,
+                                                        mode: CanvasEditorMode
+                                                            .draw,
+                                                        pageWidth:
+                                                            inkPage.width,
+                                                        pageHeight:
+                                                            inkPage.height,
+                                                        isDarkBackground:
+                                                            isDarkBg,
+                                                        preserveRulerTool: true,
+                                                        onQuickShapeMessage:
+                                                            (msg) {
+                                                          if (!mounted) return;
+                                                          ScaffoldMessenger.of(
+                                                            context,
+                                                          )
+                                                            ..hideCurrentSnackBar()
+                                                            ..showSnackBar(
+                                                              SnackBar(
+                                                                duration:
+                                                                    const Duration(
+                                                                  milliseconds:
+                                                                      1100,
+                                                                ),
+                                                                content:
+                                                                    Text(msg),
+                                                              ),
+                                                            );
+                                                        },
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  DrawingTextBoxLayer(
+                                                    boxes: _textBoxes,
+                                                    selectedId:
+                                                        _selectedTextBoxId,
+                                                    editingId:
+                                                        _editingTextBoxId,
+                                                    isDarkCanvas: isDarkBg,
+                                                    onSelect: (id) {
+                                                      if (_editingTextBoxId !=
+                                                              null &&
+                                                          _editingTextBoxId !=
+                                                              id) {
+                                                        _finishEditingTextBox();
+                                                      }
+                                                      setState(
+                                                        () =>
+                                                            _selectedTextBoxId =
+                                                                id,
                                                       );
-                                                    }
-                                                  },
-                                                  child: PageInkLayer(
-                                                    listenerKey: const ValueKey(
-                                                      'drawing-input',
-                                                    ),
-                                                    controller: _controller,
-                                                    mode: CanvasEditorMode.draw,
-                                                    pageWidth: inkPage.width,
-                                                    pageHeight: inkPage.height,
-                                                    isDarkBackground: isDarkBg,
-                                                    preserveRulerTool: true,
-                                                    onQuickShapeMessage: (msg) {
-                                                      if (!mounted) return;
-                                                      ScaffoldMessenger.of(
-                                                        context,
-                                                      )
-                                                        ..hideCurrentSnackBar()
-                                                        ..showSnackBar(
-                                                          SnackBar(
-                                                            duration:
-                                                                const Duration(
-                                                              milliseconds:
-                                                                  1100,
-                                                            ),
-                                                            content: Text(msg),
-                                                          ),
-                                                        );
                                                     },
+                                                    onStartEdit:
+                                                        _startEditingTextBox,
+                                                    onFinishEdit: () =>
+                                                        _finishEditingTextBox(),
+                                                    onChanged: _commitTextBoxes,
+                                                    onDuplicate:
+                                                        _duplicateTextBox,
+                                                    onDelete: _deleteTextBox,
                                                   ),
-                                                ),
-                                                DrawingTextBoxLayer(
-                                                  boxes: _textBoxes,
-                                                  selectedId:
-                                                      _selectedTextBoxId,
-                                                  editingId: _editingTextBoxId,
-                                                  isDarkCanvas: isDarkBg,
-                                                  onSelect: (id) {
-                                                    if (_editingTextBoxId !=
-                                                            null &&
-                                                        _editingTextBoxId !=
-                                                            id) {
-                                                      _finishEditingTextBox();
-                                                    }
-                                                    setState(
-                                                      () => _selectedTextBoxId =
-                                                          id,
-                                                    );
-                                                  },
-                                                  onStartEdit:
-                                                      _startEditingTextBox,
-                                                  onFinishEdit: () =>
-                                                      _finishEditingTextBox(),
-                                                  onChanged: _commitTextBoxes,
-                                                  onDuplicate:
-                                                      _duplicateTextBox,
-                                                  onDelete: _deleteTextBox,
-                                                ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -755,12 +994,14 @@ class InkPagePainter extends CustomPainter {
     this.strokes, {
     this.paper = DrawingPaperStyle.blank,
     this.backgroundColorArgb = 0xFFFFFFFF,
+    this.fallbackIsDark = false,
     this.textBoxes = const [],
   });
 
   final List<InkStroke> strokes;
   final DrawingPaperStyle paper;
   final int backgroundColorArgb;
+  final bool fallbackIsDark;
   final List<DrawingTextBox> textBoxes;
 
   static void paintStroke(
@@ -855,8 +1096,14 @@ class InkPagePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final bg = Color(backgroundColorArgb);
-    final isDark = bg.computeLuminance() < 0.42;
-    canvas.drawColor(bg, BlendMode.src);
+    final isDark = DrawingPad.isEffectivelyDark(
+      backgroundColorArgb,
+      fallbackIsDark: fallbackIsDark,
+    );
+    final alpha = (backgroundColorArgb >>> 24) & 0xFF;
+    if (alpha > 0) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = bg);
+    }
     canvas.scale(size.width / inkPage.width, size.height / inkPage.height);
     _paintPaper(canvas, isDark: isDark);
     for (final s in strokes) {
@@ -872,5 +1119,6 @@ class InkPagePainter extends CustomPainter {
       old.strokes != strokes ||
       old.paper != paper ||
       old.backgroundColorArgb != backgroundColorArgb ||
+      old.fallbackIsDark != fallbackIsDark ||
       old.textBoxes != textBoxes;
 }

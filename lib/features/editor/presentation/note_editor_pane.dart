@@ -1477,6 +1477,12 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final mediaBuilder = MediaBlockBuilder(
       editorState,
       images,
+      configuration: lineMetrics.alignToLines
+          ? standardBlockComponentConfiguration.copyWith(
+              padding: (_) => EdgeInsets.zero,
+            )
+          : standardBlockComponentConfiguration,
+      lineSpacing: lineMetrics.alignToLines ? lineMetrics.step : null,
       onDetachImageToCanvas: _detachLegacyImageNode,
     );
     final showActiveRing =
@@ -2253,6 +2259,11 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
                                                 ? _selectedFloatingDrawingId
                                                 : null,
                                         isCompact: isCompact,
+                                        sheetIsDark: _canvasState
+                                            .pageConfigAt(entry.pageIndex)
+                                            .isDarkBackground(
+                                              theme.colorScheme.surface,
+                                            ),
                                         autoOpenId:
                                             entry.pageIndex == _activePageIndex
                                                 ? _autoOpenDrawingId

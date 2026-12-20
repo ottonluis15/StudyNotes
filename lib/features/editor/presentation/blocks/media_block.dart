@@ -10,27 +10,33 @@ import '../../application/note_images.dart';
 import '../../application/video_link.dart';
 import '../../domain/media_asset_entity.dart';
 import 'note_video_player.dart';
+import 'snap_height_to_step.dart';
 
 /// Renderizador de blocos de imagem (`study_image`) e vídeo (`study_video`)
 /// com redimensionamento (alça lateral e slider), reposicionamento, legenda,
-/// player incorporado e marcações de timestamp.
+/// player incorporado, modal limpo fora do zoom e marcações de timestamp.
 class MediaBlockBuilder extends BlockComponentBuilder {
   MediaBlockBuilder(
     this.editor,
     this.images, {
+    super.configuration = const BlockComponentConfiguration(),
+    this.lineSpacing,
     this.onDetachImageToCanvas,
   });
 
   final EditorState editor;
   final NoteImages images;
+  final double? lineSpacing;
   final Future<void> Function(Node node)? onDetachImageToCanvas;
 
   @override
   BlockComponentWidget build(BlockComponentContext context) => _MediaBlock(
         key: context.node.key,
         node: context.node,
+        configuration: configuration,
         editor: editor,
         images: images,
+        lineSpacing: lineSpacing,
         onDetachImageToCanvas: onDetachImageToCanvas,
       );
 }
@@ -39,13 +45,16 @@ class _MediaBlock extends BlockComponentStatefulWidget {
   const _MediaBlock({
     super.key,
     required super.node,
+    required super.configuration,
     required this.editor,
     required this.images,
+    this.lineSpacing,
     this.onDetachImageToCanvas,
-  }) : super(configuration: const BlockComponentConfiguration());
+  });
 
   final EditorState editor;
   final NoteImages images;
+  final double? lineSpacing;
   final Future<void> Function(Node node)? onDetachImageToCanvas;
 
   @override
@@ -548,6 +557,16 @@ class _MediaBlockState extends State<_MediaBlock> {
     final theme = Theme.of(context);
     final effectiveSeconds = _activeSeconds ?? link.seconds;
     final bookmarks = VideoBookmark.listFromJson(node.attributes['bookmarks']);
+    final thumbUri = link.thumbnailUri;
+
+    void openExpanded() => unawaited(
+          showVideoPlayerModal(
+            context,
+            link: link.withSeconds(effectiveSeconds),
+            onOpenExternal: () =>
+                unawaited(_openExternal(link.watchAt(effectiveSeconds))),
+          ),
+        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -566,6 +585,55 @@ class _MediaBlockState extends State<_MediaBlock> {
             ),
           ),
           const SizedBox(height: 8),
+        ] else if (thumbUri != null) ...[
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                onTap: openExpanded,
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.network(
+                        thumbUri.toString(),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => ColoredBox(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          child: Center(
+                            child: Icon(
+                              LucideIcons.video,
+                              size: 36,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const ColoredBox(color: Color(0x44000000)),
+                      Center(
+                        child: Container(
+                          width: 52,
+                          height: 52,
+                          decoration: const BoxDecoration(
+                            color: Color(0xDD0F172A),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            color: Colors.white,
+                            size: 32,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
         ],
         Wrap(
           spacing: 8,
@@ -579,6 +647,11 @@ class _MediaBlockState extends State<_MediaBlock> {
               }),
               icon: Icon(_playing ? Icons.stop : Icons.play_arrow),
               label: Text(_playing ? 'Fechar player' : 'Reproduzir na nota'),
+            ),
+            TextButton.icon(
+              onPressed: openExpanded,
+              icon: const Icon(LucideIcons.maximize2, size: 15),
+              label: const Text('Expandir player'),
             ),
             OutlinedButton.icon(
               onPressed: () => unawaited(_showBookmarkDialog()),
@@ -646,10 +719,14 @@ class _MediaBlockState extends State<_MediaBlock> {
     final canMoveUp = node.path.last > 0;
     final canMoveDown = node.path.last + 1 < (node.parent?.children.length ?? 0);
 
-    return Card(
+    final step = widget.lineSpacing;
+    final snapToLines = step != null && step > 0;
+    final card = Card(
+      margin: EdgeInsets.symmetric(vertical: snapToLines ? 4 : 4),
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               children: [
@@ -761,5 +838,9 @@ class _MediaBlockState extends State<_MediaBlock> {
         ),
       ),
     );
+    if (snapToLines) {
+      return SnapHeightToStep(step: step, child: card);
+    }
+    return card;
   }
 }

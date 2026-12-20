@@ -68,6 +68,8 @@ class PageInkController extends ChangeNotifier {
   StrokeStabilizerLevel _stabilizer = StrokeStabilizerLevel.smooth;
   bool _quickShapeEnabled = true;
   bool _drawWithFinger;
+  RulerSnapMode _rulerSnapMode = RulerSnapMode.step15;
+  double _rulerFixedAngleDeg = 0.0;
   Set<String> _selectedIds = const {};
 
   List<InkStroke> get strokes => _strokes;
@@ -78,6 +80,8 @@ class PageInkController extends ChangeNotifier {
   StrokeStabilizerLevel get stabilizer => _stabilizer;
   bool get quickShapeEnabled => _quickShapeEnabled;
   bool get drawWithFinger => _drawWithFinger;
+  RulerSnapMode get rulerSnapMode => _rulerSnapMode;
+  double get rulerFixedAngleDeg => _rulerFixedAngleDeg;
   Set<String> get selectedIds => _selectedIds;
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
@@ -101,7 +105,9 @@ class PageInkController extends ChangeNotifier {
         _opacity != other._opacity ||
         _stabilizer != other._stabilizer ||
         _quickShapeEnabled != other._quickShapeEnabled ||
-        _drawWithFinger != other._drawWithFinger;
+        _drawWithFinger != other._drawWithFinger ||
+        _rulerSnapMode != other._rulerSnapMode ||
+        _rulerFixedAngleDeg != other._rulerFixedAngleDeg;
     if (!changed) return;
     _tool = other._tool;
     _color = other._color;
@@ -110,6 +116,8 @@ class PageInkController extends ChangeNotifier {
     _stabilizer = other._stabilizer;
     _quickShapeEnabled = other._quickShapeEnabled;
     _drawWithFinger = other._drawWithFinger;
+    _rulerSnapMode = other._rulerSnapMode;
+    _rulerFixedAngleDeg = other._rulerFixedAngleDeg;
     notifyListeners();
   }
 
@@ -185,6 +193,21 @@ class PageInkController extends ChangeNotifier {
 
   void setDrawWithFinger(bool value) {
     _drawWithFinger = value;
+    notifyListeners();
+  }
+
+  void setRulerSnapMode(RulerSnapMode mode) {
+    if (_rulerSnapMode == mode) return;
+    _rulerSnapMode = mode;
+    notifyListeners();
+  }
+
+  void setRulerFixedAngleDeg(double deg) {
+    var normalized = deg % 360.0;
+    if (normalized > 180.0) normalized -= 360.0;
+    if (normalized < -180.0) normalized += 360.0;
+    if ((_rulerFixedAngleDeg - normalized).abs() < 0.01) return;
+    _rulerFixedAngleDeg = normalized;
     notifyListeners();
   }
 
@@ -389,9 +412,21 @@ class PageInkLayer extends StatefulWidget {
   State<PageInkLayer> createState() => _PageInkLayerState();
 }
 
+enum _SelectionHandle {
+  topLeft,
+  topCenter,
+  topRight,
+  middleRight,
+  bottomRight,
+  bottomCenter,
+  bottomLeft,
+  middleLeft,
+}
+
 class _PageInkLayerState extends State<PageInkLayer> {
   static const Duration _palmGraceWindow = Duration(milliseconds: 500);
   static const Duration _quickShapeHold = Duration(milliseconds: 450);
+  static const double _handleHitRadius = 22.0;
 
   final ValueNotifier<int> _liveTick = ValueNotifier<int>(0);
 
@@ -414,7 +449,14 @@ class _PageInkLayerState extends State<PageInkLayer> {
   Offset _translation = Offset.zero;
   Offset? _hoverPos;
   bool _hoverEraser = false;
+  _SelectionHandle? _hoverHandle;
   bool _moving = false;
+  _SelectionHandle? _resizingHandle;
+  Rect? _resizeStartBounds;
+  Offset _resizeAnchor = Offset.zero;
+  double _resizeScaleX = 1.0;
+  double _resizeScaleY = 1.0;
+  RulerSnapResult? _rulerPreview;
   final Set<String> _erasedStrokeIds = {};
   List<InkStroke>? _precisionWorkingStrokes;
   Rect? _marquee;
@@ -463,10 +505,71 @@ class _PageInkLayerState extends State<PageInkLayer> {
     _marquee = null;
     _translation = Offset.zero;
     _moving = false;
+    _resizingHandle = null;
+    _resizeStartBounds = null;
+    _resizeScaleX = 1.0;
+    _resizeScaleY = 1.0;
+    _rulerPreview = null;
     _erasedStrokeIds.clear();
     _precisionWorkingStrokes = null;
     _snappedQuickShape = false;
     _bumpLive();
+  }
+
+  static Map<_SelectionHandle, Offset> _handlePositions(Rect box) => {
+        _SelectionHandle.topLeft: box.topLeft,
+        _SelectionHandle.topCenter: box.topCenter,
+        _SelectionHandle.topRight: box.topRight,
+        _SelectionHandle.middleRight: box.centerRight,
+        _SelectionHandle.bottomRight: box.bottomRight,
+        _SelectionHandle.bottomCenter: box.bottomCenter,
+        _SelectionHandle.bottomLeft: box.bottomLeft,
+        _SelectionHandle.middleLeft: box.centerLeft,
+      };
+
+  static Offset _anchorForHandle(Rect box, _SelectionHandle handle) =>
+      switch (handle) {
+        _SelectionHandle.topLeft => box.bottomRight,
+        _SelectionHandle.topCenter => box.bottomCenter,
+        _SelectionHandle.topRight => box.bottomLeft,
+        _SelectionHandle.middleRight => box.centerLeft,
+        _SelectionHandle.bottomRight => box.topLeft,
+        _SelectionHandle.bottomCenter => box.topCenter,
+        _SelectionHandle.bottomLeft => box.topRight,
+        _SelectionHandle.middleLeft => box.centerRight,
+      };
+
+  static MouseCursor _cursorForHandle(_SelectionHandle? handle) =>
+      switch (handle) {
+        _SelectionHandle.topLeft ||
+        _SelectionHandle.bottomRight =>
+          SystemMouseCursors.resizeUpLeftDownRight,
+        _SelectionHandle.topRight ||
+        _SelectionHandle.bottomLeft =>
+          SystemMouseCursors.resizeUpRightDownLeft,
+        _SelectionHandle.middleLeft ||
+        _SelectionHandle.middleRight =>
+          SystemMouseCursors.resizeLeftRight,
+        _SelectionHandle.topCenter ||
+        _SelectionHandle.bottomCenter =>
+          SystemMouseCursors.resizeUpDown,
+        null => SystemMouseCursors.basic,
+      };
+
+  _SelectionHandle? _hitHandle(Offset point) {
+    final selection = _selectedBounds;
+    if (selection == null) return null;
+    final box = selection.inflate(6);
+    _SelectionHandle? best;
+    var bestDist = _handleHitRadius;
+    for (final entry in _handlePositions(box).entries) {
+      final d = (point - entry.value).distance;
+      if (d <= bestDist) {
+        bestDist = d;
+        best = entry.key;
+      }
+    }
+    return best;
   }
 
   Rect? get _selectedBounds {
@@ -529,6 +632,11 @@ class _PageInkLayerState extends State<PageInkLayer> {
     if (input.pen) _lastPenTime = e.timeStamp;
     _hoverPos = pos;
     _hoverEraser = input.eraser || _ctrl.tool.isEraser;
+    final nextHandle =
+        _ctrl.tool == PageInkTool.select ? _hitHandle(pos) : null;
+    if (nextHandle != _hoverHandle) {
+      setState(() => _hoverHandle = nextHandle);
+    }
     _bumpLive();
   }
 
@@ -609,10 +717,19 @@ class _PageInkLayerState extends State<PageInkLayer> {
       _snappedQuickShape = false;
 
       if (_gestureTool == PageInkTool.select) {
-        _moving = _selectedBounds?.inflate(8).contains(_start) ?? false;
-        if (!_moving) {
-          _ctrl.setSelectedIds(const {});
-          _marquee = Rect.fromPoints(_start, _start);
+        final handle = _hitHandle(_start);
+        if (handle != null && _selectedBounds != null) {
+          _resizingHandle = handle;
+          _resizeStartBounds = _selectedBounds;
+          _resizeAnchor = _anchorForHandle(_selectedBounds!, handle);
+          _resizeScaleX = 1.0;
+          _resizeScaleY = 1.0;
+        } else {
+          _moving = _selectedBounds?.inflate(8).contains(_start) ?? false;
+          if (!_moving) {
+            _ctrl.setSelectedIds(const {});
+            _marquee = Rect.fromPoints(_start, _start);
+          }
         }
       } else if (_gestureTool == PageInkTool.eraserStroke) {
         _ctrl.setSelectedIds(const {});
@@ -687,7 +804,53 @@ class _PageInkLayerState extends State<PageInkLayer> {
     } else if (_gestureTool == PageInkTool.eraserPrecision) {
       needsRebuild = _erasePrecisionSegment(_last, pos);
     } else if (_gestureTool == PageInkTool.select) {
-      if (_moving) {
+      final handle = _resizingHandle;
+      final startBounds = _resizeStartBounds;
+      if (handle != null && startBounds != null) {
+        final rawW = math.max(12.0, startBounds.width);
+        final rawH = math.max(12.0, startBounds.height);
+        final isCorner = handle == _SelectionHandle.topLeft ||
+            handle == _SelectionHandle.topRight ||
+            handle == _SelectionHandle.bottomRight ||
+            handle == _SelectionHandle.bottomLeft;
+        final isHorizontalOnly = handle == _SelectionHandle.middleLeft ||
+            handle == _SelectionHandle.middleRight;
+        final isVerticalOnly = handle == _SelectionHandle.topCenter ||
+            handle == _SelectionHandle.bottomCenter;
+        final signX = (handle == _SelectionHandle.topLeft ||
+                handle == _SelectionHandle.middleLeft ||
+                handle == _SelectionHandle.bottomLeft)
+            ? -1.0
+            : 1.0;
+        final signY = (handle == _SelectionHandle.topLeft ||
+                handle == _SelectionHandle.topCenter ||
+                handle == _SelectionHandle.topRight)
+            ? -1.0
+            : 1.0;
+
+        var sx = isVerticalOnly
+            ? 1.0
+            : ((pos.dx - _resizeAnchor.dx) * signX / rawW)
+                .clamp(0.15, 8.0)
+                .toDouble();
+        var sy = isHorizontalOnly
+            ? 1.0
+            : ((pos.dy - _resizeAnchor.dy) * signY / rawH)
+                .clamp(0.15, 8.0)
+                .toDouble();
+
+        final freeCorner = HardwareKeyboard.instance.isShiftPressed;
+        if (isCorner && !freeCorner) {
+          final uniform = math.max(sx, sy).clamp(0.15, 8.0).toDouble();
+          sx = uniform;
+          sy = uniform;
+        }
+        // Evita colapso para menos de 16px em qualquer eixo.
+        if (rawW * sx < 16.0) sx = 16.0 / rawW;
+        if (rawH * sy < 16.0) sy = 16.0 / rawH;
+        _resizeScaleX = sx;
+        _resizeScaleY = sy;
+      } else if (_moving) {
         final box = _selectedBounds!;
         _translation = Offset(
           (pos.dx - _start.dx).clamp(
@@ -703,14 +866,18 @@ class _PageInkLayerState extends State<PageInkLayer> {
         _marquee = Rect.fromPoints(_start, pos);
       }
     } else if (_gestureTool == PageInkTool.ruler) {
-      final snappedPos = InkStroke.snapRulerEnd(
+      final result = InkStroke.computeRulerEnd(
         _draft.first.position,
         pos,
+        snapMode: _ctrl.rulerSnapMode,
+        fixedAngleDeg: _ctrl.rulerFixedAngleDeg,
         forceSnap: HardwareKeyboard.instance.isShiftPressed,
+        disableSnap: HardwareKeyboard.instance.isAltPressed,
         pageBounds: _bounds,
       );
+      _rulerPreview = result;
       final snappedPt = InkPoint(
-        snappedPos,
+        result.end,
         raw.pressure,
         raw.tilt,
         raw.orientation,
@@ -786,7 +953,23 @@ class _PageInkLayerState extends State<PageInkLayer> {
           _ctrl.commitStrokes(next);
         }
       } else if (_gestureTool == PageInkTool.select) {
-        if (_moving && _translation != Offset.zero) {
+        if (_resizingHandle != null &&
+            ((_resizeScaleX - 1.0).abs() > 0.005 ||
+                (_resizeScaleY - 1.0).abs() > 0.005)) {
+          final ids = <String>{};
+          final scaledList = _ctrl.strokes.map((s) {
+            if (!_ctrl.selectedIds.contains(s.id)) return s;
+            final next = s.scaled(
+              anchor: _resizeAnchor,
+              scaleX: _resizeScaleX,
+              scaleY: _resizeScaleY,
+            );
+            ids.add(next.id);
+            return next;
+          }).toList();
+          _ctrl.commitStrokes(scaledList);
+          _ctrl.setSelectedIds(ids);
+        } else if (_moving && _translation != Offset.zero) {
           final ids = <String>{};
           final moved = _ctrl.strokes.map((s) {
             if (!_ctrl.selectedIds.contains(s.id)) return s;
@@ -796,7 +979,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
           }).toList();
           _ctrl.commitStrokes(moved);
           _ctrl.setSelectedIds(ids);
-        } else if (!_moving) {
+        } else if (!_moving && _resizingHandle == null) {
           if ((_last - _start).distance < 6) {
             final hit = _ctrl.strokes.reversed
                 .where((s) => s.touches(_last, _last, 8))
@@ -840,12 +1023,13 @@ class _PageInkLayerState extends State<PageInkLayer> {
 
   List<InkStroke> _visibleFixedStrokes() {
     final base = _precisionWorkingStrokes ?? _ctrl.strokes;
-    if (_erasedStrokeIds.isEmpty && !_moving) return base;
+    final transforming = _moving || _resizingHandle != null;
+    if (_erasedStrokeIds.isEmpty && !transforming) return base;
     return base
         .where(
           (s) =>
               !_erasedStrokeIds.contains(s.id) &&
-              !(_moving && _ctrl.selectedIds.contains(s.id)),
+              !(transforming && _ctrl.selectedIds.contains(s.id)),
         )
         .toList(growable: false);
   }
@@ -895,7 +1079,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
 
     return MouseRegion(
       cursor: _ctrl.tool == PageInkTool.select
-          ? SystemMouseCursors.basic
+          ? _cursorForHandle(_resizingHandle ?? _hoverHandle)
           : SystemMouseCursors.precise,
       onExit: (_) {
         _hoverPos = null;
@@ -982,39 +1166,106 @@ class _UnifiedLiveInkPainter extends CustomPainter {
       canvas.drawPath(state._livePath, paint);
     }
 
-    // 2. Guia visual da régua + ângulo em graus
+    // 2. Guia visual da régua estilo transferidor + ângulo matemático legível
     if (state._activePointer != null &&
         state._gestureTool == PageInkTool.ruler &&
         state._draft.length == 2) {
       final a = state._draft.first.position;
       final b = state._draft.last.position;
       final diff = b - a;
-      final degrees =
-          ((math.atan2(diff.dy, diff.dx) * 180 / math.pi).round() % 360 + 360) %
-              360;
+      final preview = state._rulerPreview ??
+          InkStroke.computeRulerEnd(
+            a,
+            b,
+            snapMode: ctrl.rulerSnapMode,
+            fixedAngleDeg: ctrl.rulerFixedAngleDeg,
+            pageBounds: size,
+          );
+      final isSnapped = preview.snapped;
+      final accentColor =
+          isSnapped ? const Color(0xFF16A34A) : const Color(0xFF2563EB);
+      final lineLength = diff.distance;
+
+      // Linha de referência horizontal pontilhada a partir da origem (0°).
+      if (lineLength > 18) {
+        final refLen = math.min(68.0, lineLength * 0.75);
+        final refPaint = Paint()
+          ..color = const Color(0x66475569)
+          ..strokeWidth = 1.2;
+        const dash = 5.0;
+        const gap = 4.0;
+        for (var x = 0.0; x < refLen; x += dash + gap) {
+          final x2 = math.min(refLen, x + dash);
+          canvas.drawLine(a + Offset(x, 0), a + Offset(x2, 0), refPaint);
+        }
+
+        // Arco do transferidor entre 0° e o ângulo atual.
+        final arcR = math.min(34.0, lineLength * 0.45);
+        final sweepRad = -preview.angleDeg * math.pi / 180.0;
+        canvas.drawArc(
+          Rect.fromCircle(center: a, radius: arcR),
+          0.0,
+          sweepRad,
+          false,
+          Paint()
+            ..color = accentColor.withValues(alpha: 0.75)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0,
+        );
+      }
+
+      // Guia sobreposta na reta final.
       canvas.drawLine(
         a,
         b,
         Paint()
-          ..color = const Color(0x772563EB)
-          ..strokeWidth = 1.2,
+          ..color = accentColor.withValues(alpha: 0.55)
+          ..strokeWidth = 1.4,
       );
+
+      // Pílula HUD deslocada para fora do dedo/cursor e clampeada na página.
+      final snapMark = isSnapped ? ' ●' : '';
+      final hudText =
+          '${preview.formattedAngle}$snapMark · ${preview.lengthPx.round()} px';
       final tp = TextPainter(
         text: TextSpan(
-          text: '$degrees°',
+          text: hudText,
           style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF1D4ED8),
-            backgroundColor: Color(0xDDFFFFFF),
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFFFFFFFF),
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, b + const Offset(8, -18));
+      const padH = 9.0;
+      const padV = 5.0;
+      final pillW = tp.width + padH * 2;
+      final pillH = tp.height + padV * 2;
+      final mid = Offset((a.dx + b.dx) / 2.0, (a.dy + b.dy) / 2.0);
+      final rawLeft = mid.dx - pillW / 2.0;
+      final rawTop = mid.dy - pillH - 26.0;
+      final left = rawLeft
+          .clamp(6.0, math.max(6.0, size.width - pillW - 6.0))
+          .toDouble();
+      final top = (rawTop < 6.0
+              ? (mid.dy + 24.0)
+                  .clamp(6.0, math.max(6.0, size.height - pillH - 6.0))
+              : rawTop)
+          .toDouble();
+      final rrect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(left, top, pillW, pillH),
+        const Radius.circular(14),
+      );
+      canvas.drawRRect(
+        rrect.shift(const Offset(0, 2)),
+        Paint()..color = const Color(0x33000000),
+      );
+      canvas.drawRRect(rrect, Paint()..color = accentColor);
+      tp.paint(canvas, Offset(left + padH, top + padV));
     }
 
-    // 3. Seleção de traços (retângulo + prévia do movimento)
+    // 3. Seleção de traços (retângulo + 8 alças de redimensionamento + prévia)
     if (state._marquee != null) {
       canvas.drawRect(
         state._marquee!,
@@ -1024,9 +1275,16 @@ class _UnifiedLiveInkPainter extends CustomPainter {
 
     final selection = state._selectedBounds;
     if (selection != null) {
+      final isResizing = state._resizingHandle != null;
+      final anchor = state._resizeAnchor;
+      final sx = state._resizeScaleX;
+      final sy = state._resizeScaleY;
+
       canvas.save();
-      canvas.translate(state._translation.dx, state._translation.dy);
-      if (state._moving) {
+      if (isResizing) {
+        canvas.translate(anchor.dx, anchor.dy);
+        canvas.scale(sx, sy);
+        canvas.translate(-anchor.dx, -anchor.dy);
         for (final s in ctrl.strokes) {
           if (ctrl.selectedIds.contains(s.id)) {
             UnifiedInkStrokesPainter.paintStroke(
@@ -1036,15 +1294,84 @@ class _UnifiedLiveInkPainter extends CustomPainter {
             );
           }
         }
+      } else {
+        canvas.translate(state._translation.dx, state._translation.dy);
+        if (state._moving) {
+          for (final s in ctrl.strokes) {
+            if (ctrl.selectedIds.contains(s.id)) {
+              UnifiedInkStrokesPainter.paintStroke(
+                canvas,
+                s,
+                isDarkBackground: isDarkBackground,
+              );
+            }
+          }
+        }
       }
+      canvas.restore();
+
+      final Rect visualBox;
+      if (isResizing) {
+        final tl = Offset(
+          anchor.dx + (selection.left - anchor.dx) * sx,
+          anchor.dy + (selection.top - anchor.dy) * sy,
+        );
+        final br = Offset(
+          anchor.dx + (selection.right - anchor.dx) * sx,
+          anchor.dy + (selection.bottom - anchor.dy) * sy,
+        );
+        visualBox = Rect.fromPoints(tl, br).inflate(6);
+      } else {
+        visualBox = selection.shift(state._translation).inflate(6);
+      }
+
       canvas.drawRect(
-        selection.inflate(6),
+        visualBox,
         Paint()
           ..color = const Color(0xFF2563EB)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.6,
       );
-      canvas.restore();
+
+      // Desenha as 8 alças de redimensionamento (4 cantos + 4 lados)
+      final fillPaint = Paint()..color = const Color(0xFFFFFFFF);
+      final strokePaint = Paint()
+        ..color = const Color(0xFF2563EB)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0;
+      for (final pos in _PageInkLayerState._handlePositions(visualBox).values) {
+        canvas.drawCircle(pos, 5.5, fillPaint);
+        canvas.drawCircle(pos, 5.5, strokePaint);
+      }
+
+      if (isResizing) {
+        final pct = ((math.max(sx, sy)) * 100).round();
+        final tp = TextPainter(
+          text: TextSpan(
+            text: '$pct%',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFFFFFFF),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final pillW = tp.width + 14;
+        final pillH = tp.height + 8;
+        final left = (visualBox.center.dx - pillW / 2)
+            .clamp(4.0, math.max(4.0, size.width - pillW - 4.0))
+            .toDouble();
+        final top = (visualBox.top - pillH - 10)
+            .clamp(4.0, math.max(4.0, size.height - pillH - 4.0))
+            .toDouble();
+        final rrect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, top, pillW, pillH),
+          const Radius.circular(12),
+        );
+        canvas.drawRRect(rrect, Paint()..color = const Color(0xFF2563EB));
+        tp.paint(canvas, Offset(left + 7, top + 4));
+      }
     }
 
     // 4. Cursor visual da caneta/borracha/balde em hover (mesa digitalizadora)

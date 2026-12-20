@@ -23,6 +23,7 @@ class FloatingDrawingLayer extends StatefulWidget {
     required this.isCompact,
     required this.onSelect,
     required this.onChanged,
+    this.sheetIsDark = false,
     this.originOffset = Offset.zero,
     this.minX = -4000.0,
     this.maxX = 6000.0,
@@ -39,6 +40,7 @@ class FloatingDrawingLayer extends StatefulWidget {
   final double pageHeight;
   final String? selectedId;
   final bool isCompact;
+  final bool sheetIsDark;
   final ValueChanged<String?> onSelect;
   final ValueChanged<List<FloatingDrawingItem>> onChanged;
   final Offset originOffset;
@@ -111,7 +113,29 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
     var latestStrokes = item.strokes;
     var latestPaper = item.paper;
     var latestBgColor = item.backgroundColorArgb;
+    var latestHasShadow = item.hasShadow;
+    var latestHasBorder = item.hasBorder;
+    var latestBorderColor = item.borderColorArgb;
+    var latestBorderWidth = item.borderWidth;
     var latestTextBoxes = item.textBoxes;
+
+    void pushUpdate() {
+      final current =
+          widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
+      _commitItem(
+        current.copyWith(
+          strokes: latestStrokes,
+          paper: latestPaper,
+          backgroundColorArgb: latestBgColor,
+          hasShadow: latestHasShadow,
+          hasBorder: latestHasBorder,
+          borderColorArgb: latestBorderColor,
+          borderWidth: latestBorderWidth,
+          textBoxes: latestTextBoxes,
+        ),
+      );
+    }
+
     try {
       FocusManager.instance.primaryFocus?.unfocus();
       await showDialog<void>(
@@ -121,59 +145,44 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
           initial: latestStrokes,
           initialPaper: latestPaper,
           initialBackgroundColorArgb: latestBgColor,
+          initialHasShadow: latestHasShadow,
+          initialHasBorder: latestHasBorder,
+          initialBorderColorArgb: latestBorderColor,
+          initialBorderWidth: latestBorderWidth,
+          sheetIsDark: widget.sheetIsDark,
           initialTextBoxes: latestTextBoxes,
           initialDrawWithFinger: widget.isCompact,
           onChanged: (next) {
             latestStrokes = List.unmodifiable(next);
-            final current =
-                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
-            _commitItem(
-              current.copyWith(
-                strokes: latestStrokes,
-                paper: latestPaper,
-                backgroundColorArgb: latestBgColor,
-                textBoxes: latestTextBoxes,
-              ),
-            );
+            pushUpdate();
           },
           onPaperChanged: (paper) {
             latestPaper = paper;
-            final current =
-                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
-            _commitItem(
-              current.copyWith(
-                strokes: latestStrokes,
-                paper: latestPaper,
-                backgroundColorArgb: latestBgColor,
-                textBoxes: latestTextBoxes,
-              ),
-            );
+            pushUpdate();
           },
           onBackgroundColorChanged: (argb) {
             latestBgColor = argb;
-            final current =
-                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
-            _commitItem(
-              current.copyWith(
-                strokes: latestStrokes,
-                paper: latestPaper,
-                backgroundColorArgb: latestBgColor,
-                textBoxes: latestTextBoxes,
-              ),
-            );
+            pushUpdate();
+          },
+          onHasShadowChanged: (v) {
+            latestHasShadow = v;
+            pushUpdate();
+          },
+          onHasBorderChanged: (v) {
+            latestHasBorder = v;
+            pushUpdate();
+          },
+          onBorderColorChanged: (argb) {
+            latestBorderColor = argb;
+            pushUpdate();
+          },
+          onBorderWidthChanged: (w) {
+            latestBorderWidth = w;
+            pushUpdate();
           },
           onTextBoxesChanged: (next) {
             latestTextBoxes = List.unmodifiable(next);
-            final current =
-                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
-            _commitItem(
-              current.copyWith(
-                strokes: latestStrokes,
-                paper: latestPaper,
-                backgroundColorArgb: latestBgColor,
-                textBoxes: latestTextBoxes,
-              ),
-            );
+            pushUpdate();
           },
         ),
       );
@@ -207,21 +216,29 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
   }
 
   static const double _handlePad = 24.0;
-  static const double _topBarHeight = 32.0;
+  static const double _topBarHeight = 36.0;
+  static const double _topBarGap = 6.0;
 
   Widget _buildItem(FloatingDrawingItem item, Color accent) {
     final selected = widget.selectedId == item.id;
 
     return Positioned(
       left: widget.originOffset.dx + item.x - _handlePad,
-      top: widget.originOffset.dy + item.y - _topBarHeight - _handlePad,
+      top: widget.originOffset.dy +
+          item.y -
+          _topBarHeight -
+          _topBarGap -
+          _handlePad,
       width: item.width + _handlePad * 2,
       child: _FloatingDrawingNode(
         key: ValueKey('floating-drw-${item.id}'),
         item: item,
         handlePad: _handlePad,
         topBarHeight: _topBarHeight,
+        topBarGap: _topBarGap,
         selected: selected,
+        isCompact: widget.isCompact,
+        sheetIsDark: widget.sheetIsDark,
         accent: accent,
         mode: widget.mode,
         pageWidth: widget.pageWidth,
@@ -246,7 +263,10 @@ class _FloatingDrawingNode extends StatefulWidget {
     required this.item,
     required this.handlePad,
     required this.topBarHeight,
+    required this.topBarGap,
     required this.selected,
+    required this.isCompact,
+    required this.sheetIsDark,
     required this.accent,
     required this.mode,
     required this.pageWidth,
@@ -265,7 +285,10 @@ class _FloatingDrawingNode extends StatefulWidget {
   final FloatingDrawingItem item;
   final double handlePad;
   final double topBarHeight;
+  final double topBarGap;
   final bool selected;
+  final bool isCompact;
+  final bool sheetIsDark;
   final Color accent;
   final CanvasEditorMode mode;
   final double pageWidth;
@@ -288,6 +311,7 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
   FloatingDrawingItem? _dragStart;
   FloatingDrawingItem? _latestDraft;
   Offset _pointerStartGlobal = Offset.zero;
+  bool _hovered = false;
 
   double _currentVisualScale() {
     final box = context.findRenderObject() as RenderBox?;
@@ -371,241 +395,261 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final pad = widget.handlePad;
+    final topOffset = pad + widget.topBarHeight + widget.topBarGap;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final borderColor = widget.selected
-        ? widget.accent
-        : scheme.outlineVariant.withValues(alpha: 0.75);
+    final showTopBar = widget.isCompact
+        ? widget.mode == CanvasEditorMode.objects
+        : (_hovered || widget.selected || _dragStart != null);
 
-    return SizedBox(
-      width: item.width + pad * 2,
-      height: widget.topBarHeight + item.height + pad * 2,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: pad,
-            top: pad,
-            width: item.width,
-            height: widget.topBarHeight + item.height,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Color(item.backgroundColorArgb),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: borderColor,
-                  width: widget.selected ? 2.0 : 1.0,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: widget.selected ? 0.14 : 0.06,
-                    ),
-                    blurRadius: widget.selected ? 12 : 6,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(9),
-                child: Column(
-                  children: [
-                    // Parte de cima limpa: arrastar + editar + travar + excluir
-                    GestureDetector(
-                      key: ValueKey('floating-drw-handle-${item.id}'),
-                      behavior: HitTestBehavior.opaque,
-                      dragStartBehavior: DragStartBehavior.down,
-                      onTap: widget.onTapSelect,
-                      onPanStart: _startMove,
-                      onPanUpdate: _updateMove,
-                      onPanEnd: (_) => _endDrag(),
-                      onPanCancel: _endDrag,
-                      child: Container(
-                        height: widget.topBarHeight,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest
-                              .withValues(alpha: 0.85),
-                          border: Border(
-                            bottom: BorderSide(
+    final BoxBorder? boxBorder = widget.selected
+        ? Border.all(color: widget.accent, width: 2.0)
+        : (item.hasBorder
+            ? Border.all(
+                color: Color(item.borderColorArgb),
+                width: item.borderWidth,
+              )
+            : null);
+
+    final List<BoxShadow>? boxShadows = item.hasShadow
+        ? [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.22),
+              blurRadius: 16,
+              spreadRadius: 1,
+              offset: const Offset(0, 6),
+            ),
+          ]
+        : null;
+
+    return MouseRegion(
+      onEnter: (_) {
+        if (!_hovered && mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered && mounted) setState(() => _hovered = false);
+      },
+      child: SizedBox(
+        width: item.width + pad * 2,
+        height: topOffset + item.height + pad,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // Barra superior flutuante: no Desktop só aparece no hover/seleção;
+            // no Mobile só aparece no modo Mover (CanvasEditorMode.objects).
+            Positioned(
+              left: pad,
+              top: pad,
+              width: item.width,
+              height: widget.topBarHeight,
+              child: IgnorePointer(
+                ignoring: !showTopBar,
+                child: AnimatedOpacity(
+                  key: ValueKey('floating-drw-bar-opacity-${item.id}'),
+                  opacity: showTopBar ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 140),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Material(
+                      elevation: 3,
+                      borderRadius: BorderRadius.circular(18),
+                      color: scheme.surface.withValues(alpha: 0.96),
+                      child: GestureDetector(
+                        key: ValueKey('floating-drw-handle-${item.id}'),
+                        behavior: HitTestBehavior.opaque,
+                        dragStartBehavior: DragStartBehavior.down,
+                        onTap: widget.onTapSelect,
+                        onPanStart: _startMove,
+                        onPanUpdate: _updateMove,
+                        onPanEnd: (_) => _endDrag(),
+                        onPanCancel: _endDrag,
+                        child: Container(
+                          height: widget.topBarHeight,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
                               color: scheme.outlineVariant
-                                  .withValues(alpha: 0.45),
+                                  .withValues(alpha: 0.55),
                             ),
                           ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              LucideIcons.gripHorizontal,
-                              size: 14,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                'Desenho',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.gripHorizontal,
+                                size: 14,
+                                color: scheme.onSurfaceVariant,
                               ),
-                            ),
-                            InkWell(
-                              key: ValueKey('floating-drw-edit-${item.id}'),
-                              borderRadius: BorderRadius.circular(6),
-                              onTap: widget.onEdit,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 3,
-                                ),
-                                child: Text(
-                                  item.strokes.isEmpty && item.textBoxes.isEmpty
-                                      ? 'Desenhar'
-                                      : 'Editar',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w700,
+                              const SizedBox(width: 4),
+                              InkWell(
+                                key: ValueKey('floating-drw-edit-${item.id}'),
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: widget.onEdit,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 3,
+                                  ),
+                                  child: Text(
+                                    item.strokes.isEmpty &&
+                                            item.textBoxes.isEmpty
+                                        ? 'Desenhar'
+                                        : 'Editar',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: item.locked
-                                  ? 'Destravar desenho'
-                                  : 'Travar desenho',
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints(
-                                minWidth: 26,
-                                minHeight: 26,
+                              IconButton(
+                                tooltip: item.locked
+                                    ? 'Destravar desenho'
+                                    : 'Travar desenho',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                padding: EdgeInsets.zero,
+                                iconSize: 13,
+                                icon: Icon(
+                                  item.locked
+                                      ? LucideIcons.lock
+                                      : LucideIcons.unlock,
+                                  color: item.locked
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
+                                onPressed: widget.onToggleLock,
                               ),
-                              padding: EdgeInsets.zero,
-                              iconSize: 13,
-                              icon: Icon(
-                                item.locked
-                                    ? LucideIcons.lock
-                                    : LucideIcons.unlock,
-                                color: item.locked
-                                    ? scheme.primary
-                                    : scheme.onSurfaceVariant,
+                              IconButton(
+                                tooltip: 'Excluir desenho',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                padding: EdgeInsets.zero,
+                                iconSize: 13,
+                                icon: Icon(
+                                  LucideIcons.trash2,
+                                  color: scheme.error,
+                                ),
+                                onPressed: widget.onDelete,
                               ),
-                              onPressed: widget.onToggleLock,
-                            ),
-                            IconButton(
-                              tooltip: 'Excluir desenho',
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints(
-                                minWidth: 26,
-                                minHeight: 26,
-                              ),
-                              padding: EdgeInsets.zero,
-                              iconSize: 13,
-                              icon: Icon(
-                                LucideIcons.trash2,
-                                color: scheme.error,
-                              ),
-                              onPressed: widget.onDelete,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    // Área limpa exibindo só o desenho (escala vetorial nítida)
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        dragStartBehavior: DragStartBehavior.down,
-                        onTap: () {
-                          if (widget.mode == CanvasEditorMode.text) {
-                            widget.onEdit();
-                          } else {
-                            widget.onTapSelect();
-                          }
-                        },
-                        onDoubleTap: widget.onEdit,
-                        onPanStart: widget.mode == CanvasEditorMode.objects
-                            ? _startMove
-                            : null,
-                        onPanUpdate: widget.mode == CanvasEditorMode.objects
-                            ? _updateMove
-                            : null,
-                        onPanEnd: widget.mode == CanvasEditorMode.objects
-                            ? (_) => _endDrag()
-                            : null,
-                        onPanCancel: widget.mode == CanvasEditorMode.objects
-                            ? _endDrag
-                            : null,
-                        child: ColoredBox(
-                          color: Color(item.backgroundColorArgb),
-                          child: ClipRect(
-                            child: CustomPaint(
-                              size: Size.infinite,
-                              painter: InkPagePainter(
-                                item.strokes,
-                                paper: item.paper,
-                                backgroundColorArgb: item.backgroundColorArgb,
-                                textBoxes: item.textBoxes,
-                              ),
-                            ),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-          // 4 alças de canto com alvo tátil 44×44 dp para redimensionamento livre
-          if (widget.selected && !item.locked) ...[
-            _ResizeCorner(
-              key: ValueKey('floating-drw-resize-tl-${item.id}'),
-              left: pad - 22,
-              top: pad + widget.topBarHeight - 22,
-              cursor: SystemMouseCursors.resizeUpLeftDownRight,
-              accent: widget.accent,
-              onPanStart: _startResize,
-              onPanUpdate: (d) => _updateResize(d, left: true, top: true),
-              onPanEnd: (_) => _endDrag(),
-              onPanCancel: _endDrag,
+            // Área limpa exibindo só o desenho (com transparência, borda e sombra reais)
+            Positioned(
+              left: pad,
+              top: topOffset,
+              width: item.width,
+              height: item.height,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: boxBorder,
+                  boxShadow: boxShadows,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(
+                    item.hasBorder || widget.selected ? 9 : 10,
+                  ),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    dragStartBehavior: DragStartBehavior.down,
+                    onTap: () {
+                      if (widget.mode == CanvasEditorMode.text) {
+                        widget.onEdit();
+                      } else {
+                        widget.onTapSelect();
+                      }
+                    },
+                    onDoubleTap: widget.onEdit,
+                    onPanStart: widget.mode == CanvasEditorMode.objects
+                        ? _startMove
+                        : null,
+                    onPanUpdate: widget.mode == CanvasEditorMode.objects
+                        ? _updateMove
+                        : null,
+                    onPanEnd: widget.mode == CanvasEditorMode.objects
+                        ? (_) => _endDrag()
+                        : null,
+                    onPanCancel: widget.mode == CanvasEditorMode.objects
+                        ? _endDrag
+                        : null,
+                    child: CustomPaint(
+                      size: Size.infinite,
+                      painter: InkPagePainter(
+                        item.strokes,
+                        paper: item.paper,
+                        backgroundColorArgb: item.backgroundColorArgb,
+                        fallbackIsDark: widget.sheetIsDark,
+                        textBoxes: item.textBoxes,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            _ResizeCorner(
-              key: ValueKey('floating-drw-resize-tr-${item.id}'),
-              right: pad - 22,
-              top: pad + widget.topBarHeight - 22,
-              cursor: SystemMouseCursors.resizeUpRightDownLeft,
-              accent: widget.accent,
-              onPanStart: _startResize,
-              onPanUpdate: (d) => _updateResize(d, left: false, top: true),
-              onPanEnd: (_) => _endDrag(),
-              onPanCancel: _endDrag,
-            ),
-            _ResizeCorner(
-              key: ValueKey('floating-drw-resize-bl-${item.id}'),
-              left: pad - 22,
-              bottom: pad - 22,
-              cursor: SystemMouseCursors.resizeUpRightDownLeft,
-              accent: widget.accent,
-              onPanStart: _startResize,
-              onPanUpdate: (d) => _updateResize(d, left: true, top: false),
-              onPanEnd: (_) => _endDrag(),
-              onPanCancel: _endDrag,
-            ),
-            _ResizeCorner(
-              key: ValueKey('floating-drw-resize-br-${item.id}'),
-              right: pad - 22,
-              bottom: pad - 22,
-              cursor: SystemMouseCursors.resizeUpLeftDownRight,
-              accent: widget.accent,
-              onPanStart: _startResize,
-              onPanUpdate: (d) => _updateResize(d, left: false, top: false),
-              onPanEnd: (_) => _endDrag(),
-              onPanCancel: _endDrag,
-            ),
+            // 4 alças de canto com alvo tátil 44×44 dp para redimensionamento livre
+            if (widget.selected && !item.locked) ...[
+              _ResizeCorner(
+                key: ValueKey('floating-drw-resize-tl-${item.id}'),
+                left: pad - 22,
+                top: topOffset - 22,
+                cursor: SystemMouseCursors.resizeUpLeftDownRight,
+                accent: widget.accent,
+                onPanStart: _startResize,
+                onPanUpdate: (d) => _updateResize(d, left: true, top: true),
+                onPanEnd: (_) => _endDrag(),
+                onPanCancel: _endDrag,
+              ),
+              _ResizeCorner(
+                key: ValueKey('floating-drw-resize-tr-${item.id}'),
+                right: pad - 22,
+                top: topOffset - 22,
+                cursor: SystemMouseCursors.resizeUpRightDownLeft,
+                accent: widget.accent,
+                onPanStart: _startResize,
+                onPanUpdate: (d) => _updateResize(d, left: false, top: true),
+                onPanEnd: (_) => _endDrag(),
+                onPanCancel: _endDrag,
+              ),
+              _ResizeCorner(
+                key: ValueKey('floating-drw-resize-bl-${item.id}'),
+                left: pad - 22,
+                bottom: pad - 22,
+                cursor: SystemMouseCursors.resizeUpRightDownLeft,
+                accent: widget.accent,
+                onPanStart: _startResize,
+                onPanUpdate: (d) => _updateResize(d, left: true, top: false),
+                onPanEnd: (_) => _endDrag(),
+                onPanCancel: _endDrag,
+              ),
+              _ResizeCorner(
+                key: ValueKey('floating-drw-resize-br-${item.id}'),
+                right: pad - 22,
+                bottom: pad - 22,
+                cursor: SystemMouseCursors.resizeUpLeftDownRight,
+                accent: widget.accent,
+                onPanStart: _startResize,
+                onPanUpdate: (d) => _updateResize(d, left: false, top: false),
+                onPanEnd: (_) => _endDrag(),
+                onPanCancel: _endDrag,
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

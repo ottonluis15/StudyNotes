@@ -9,6 +9,8 @@ class NoteEntity {
     required this.subjectId,
     required this.subjectName,
     required this.subjectColorHex,
+    this.folderId,
+    this.folderName,
     required this.title,
     required this.previewText,
     required this.hasDrawings,
@@ -25,6 +27,8 @@ class NoteEntity {
   final String subjectId;
   final String subjectName;
   final String subjectColorHex;
+  final String? folderId;
+  final String? folderName;
   final String title;
   final String previewText;
   final bool hasDrawings;

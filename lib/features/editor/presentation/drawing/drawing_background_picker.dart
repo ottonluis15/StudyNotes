@@ -19,16 +19,75 @@ const List<({String label, int argb})> kDrawingBackgroundPresets = [
   (label: 'Preto', argb: 0xFF0B0F17),
 ];
 
-/// Abre o seletor de estilo de papel e cor de fundo (presets + HSV/HEX livre)
-/// para o `DrawingPad`, como BottomSheet no mobile e Dialog no desktop.
+/// Paleta rápida para a cor do contorno (borda) da caixa de desenho.
+const List<({String label, int argb})> kDrawingBorderPresets = [
+  (label: 'Cinza claro', argb: 0xFFCBD5E1),
+  (label: 'Grafite', argb: 0xFF475569),
+  (label: 'Preto', argb: 0xFF0F172A),
+  (label: 'Azul', argb: 0xFF2563EB),
+  (label: 'Verde', argb: 0xFF16A34A),
+  (label: 'Vermelho', argb: 0xFFDC2626),
+  (label: 'Âmbar', argb: 0xFFD97706),
+  (label: 'Roxo', argb: 0xFF7C3AED),
+  (label: 'Branco', argb: 0xFFFFFFFF),
+];
+
+/// Pinta um padrão quadriculado sutil para visualizar transparência.
+class CheckerboardPainter extends CustomPainter {
+  const CheckerboardPainter({
+    this.cellSize = 10.0,
+    this.lightColor = const Color(0xFFFFFFFF),
+    this.darkColor = const Color(0xFFE2E8F0),
+  });
+
+  final double cellSize;
+  final Color lightColor;
+  final Color darkColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = lightColor);
+    final paint = Paint()..color = darkColor;
+    final cols = (size.width / cellSize).ceil();
+    final rows = (size.height / cellSize).ceil();
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        if ((r + c).isOdd) {
+          canvas.drawRect(
+            Rect.fromLTWH(c * cellSize, r * cellSize, cellSize, cellSize),
+            paint,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(CheckerboardPainter old) =>
+      old.cellSize != cellSize ||
+      old.lightColor != lightColor ||
+      old.darkColor != darkColor;
+}
+
+/// Abre o seletor de estilo de papel, cor/opacidade de fundo, contorno e
+/// sombra para o `DrawingPad`, como BottomSheet no mobile e Dialog no desktop.
 Future<void> showDrawingBackgroundSheet(
   BuildContext context, {
   required DrawingPaperStyle currentPaper,
   required int currentColorArgb,
   required ValueChanged<DrawingPaperStyle> onPaperChanged,
   required ValueChanged<int> onColorChanged,
+  bool currentHasShadow = false,
+  ValueChanged<bool>? onHasShadowChanged,
+  bool currentHasBorder = true,
+  ValueChanged<bool>? onHasBorderChanged,
+  int currentBorderColorArgb = 0xFFCBD5E1,
+  ValueChanged<int>? onBorderColorChanged,
+  double currentBorderWidth = 1.5,
+  ValueChanged<double>? onBorderWidthChanged,
 }) async {
   final isCompact = Breakpoints.isCompact(context);
+
   if (isCompact) {
     await showModalBottomSheet<void>(
       context: context,
@@ -41,15 +100,23 @@ Future<void> showDrawingBackgroundSheet(
           ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
             ),
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: _DrawingBackgroundPickerBody(
                 initialPaper: currentPaper,
                 initialColorArgb: currentColorArgb,
+                initialHasShadow: currentHasShadow,
+                initialHasBorder: currentHasBorder,
+                initialBorderColorArgb: currentBorderColorArgb,
+                initialBorderWidth: currentBorderWidth,
                 onPaperChanged: onPaperChanged,
                 onColorChanged: onColorChanged,
+                onHasShadowChanged: onHasShadowChanged,
+                onHasBorderChanged: onHasBorderChanged,
+                onBorderColorChanged: onBorderColorChanged,
+                onBorderWidthChanged: onBorderWidthChanged,
                 onClose: () => Navigator.of(ctx).pop(),
               ),
             ),
@@ -62,14 +129,22 @@ Future<void> showDrawingBackgroundSheet(
       context: context,
       builder: (ctx) => Dialog(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 680),
+          constraints: const BoxConstraints(maxWidth: 440, maxHeight: 720),
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: _DrawingBackgroundPickerBody(
               initialPaper: currentPaper,
               initialColorArgb: currentColorArgb,
+              initialHasShadow: currentHasShadow,
+              initialHasBorder: currentHasBorder,
+              initialBorderColorArgb: currentBorderColorArgb,
+              initialBorderWidth: currentBorderWidth,
               onPaperChanged: onPaperChanged,
               onColorChanged: onColorChanged,
+              onHasShadowChanged: onHasShadowChanged,
+              onHasBorderChanged: onHasBorderChanged,
+              onBorderColorChanged: onBorderColorChanged,
+              onBorderWidthChanged: onBorderWidthChanged,
               onClose: () => Navigator.of(ctx).pop(),
             ),
           ),
@@ -83,15 +158,31 @@ class _DrawingBackgroundPickerBody extends StatefulWidget {
   const _DrawingBackgroundPickerBody({
     required this.initialPaper,
     required this.initialColorArgb,
+    required this.initialHasShadow,
+    required this.initialHasBorder,
+    required this.initialBorderColorArgb,
+    required this.initialBorderWidth,
     required this.onPaperChanged,
     required this.onColorChanged,
+    this.onHasShadowChanged,
+    this.onHasBorderChanged,
+    this.onBorderColorChanged,
+    this.onBorderWidthChanged,
     required this.onClose,
   });
 
   final DrawingPaperStyle initialPaper;
   final int initialColorArgb;
+  final bool initialHasShadow;
+  final bool initialHasBorder;
+  final int initialBorderColorArgb;
+  final double initialBorderWidth;
   final ValueChanged<DrawingPaperStyle> onPaperChanged;
   final ValueChanged<int> onColorChanged;
+  final ValueChanged<bool>? onHasShadowChanged;
+  final ValueChanged<bool>? onHasBorderChanged;
+  final ValueChanged<int>? onBorderColorChanged;
+  final ValueChanged<double>? onBorderWidthChanged;
   final VoidCallback onClose;
 
   @override
@@ -102,12 +193,17 @@ class _DrawingBackgroundPickerBody extends StatefulWidget {
 class _DrawingBackgroundPickerBodyState
     extends State<_DrawingBackgroundPickerBody> {
   late DrawingPaperStyle _paper = widget.initialPaper;
+  late double _alpha = ((widget.initialColorArgb >>> 24) & 0xFF) / 255.0;
   late HSVColor _hsv = HSVColor.fromColor(
     Color(widget.initialColorArgb | 0xFF000000),
   );
   late final TextEditingController _hexController = TextEditingController(
     text: _formatHex(widget.initialColorArgb),
   );
+  late bool _hasShadow = widget.initialHasShadow;
+  late bool _hasBorder = widget.initialHasBorder;
+  late int _borderColorArgb = widget.initialBorderColorArgb;
+  late double _borderWidth = widget.initialBorderWidth.clamp(1.0, 6.0);
   String? _hexError;
 
   @override
@@ -127,20 +223,33 @@ class _DrawingBackgroundPickerBodyState
     if (cleaned.length != 6) return null;
     final parsed = int.tryParse(cleaned, radix: 16);
     if (parsed == null) return null;
-    return 0xFF000000 | parsed;
+    return parsed & 0x00FFFFFF;
   }
 
-  int get _currentArgb => _hsv.toColor().toARGB32() | 0xFF000000;
+  int _composeArgb(HSVColor hsv, double alpha) {
+    final rgb = hsv.toColor().toARGB32() & 0x00FFFFFF;
+    final a = (alpha.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
+    return (a << 24) | rgb;
+  }
+
+  int get _currentArgb => _composeArgb(_hsv, _alpha);
+  int get _currentRgbOpaque => _hsv.toColor().toARGB32() | 0xFF000000;
 
   void _applyPaper(DrawingPaperStyle next) {
     setState(() => _paper = next);
     widget.onPaperChanged(next);
   }
 
-  void _applyHsv(HSVColor next, {bool syncHex = true}) {
-    final argb = next.toColor().toARGB32() | 0xFF000000;
+  void _applyHsv(
+    HSVColor next, {
+    double? nextAlpha,
+    bool syncHex = true,
+  }) {
+    final resolvedAlpha = (nextAlpha ?? _alpha).clamp(0.0, 1.0).toDouble();
+    final argb = _composeArgb(next, resolvedAlpha);
     setState(() {
       _hsv = next;
+      _alpha = resolvedAlpha;
       _hexError = null;
       if (syncHex) {
         final hex = _formatHex(argb);
@@ -155,18 +264,23 @@ class _DrawingBackgroundPickerBodyState
 
   void _applyPreset(int argb) {
     final opaque = argb | 0xFF000000;
-    _applyHsv(HSVColor.fromColor(Color(opaque)));
+    final nextAlpha = _alpha <= 0.01 ? 1.0 : _alpha;
+    _applyHsv(HSVColor.fromColor(Color(opaque)), nextAlpha: nextAlpha);
   }
 
   void _onHexChanged(String raw) {
-    final parsed = _parseHex(raw);
-    if (parsed == null) {
+    final rgb = _parseHex(raw);
+    if (rgb == null) {
       setState(() {
         _hexError = raw.trim().isEmpty ? null : 'Use #RRGGBB (6 dígitos)';
       });
       return;
     }
-    _applyHsv(HSVColor.fromColor(Color(parsed)), syncHex: false);
+    _applyHsv(
+      HSVColor.fromColor(Color(0xFF000000 | rgb)),
+      nextAlpha: _alpha <= 0.01 ? 1.0 : _alpha,
+      syncHex: false,
+    );
   }
 
   @override
@@ -174,6 +288,10 @@ class _DrawingBackgroundPickerBodyState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final currentColor = Color(_currentArgb);
+    final hasStyleCallbacks = widget.onHasShadowChanged != null ||
+        widget.onHasBorderChanged != null ||
+        widget.onBorderColorChanged != null ||
+        widget.onBorderWidthChanged != null;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -213,7 +331,26 @@ class _DrawingBackgroundPickerBodyState
           ],
         ),
         const SizedBox(height: 16),
-        Text('Cores pré-programadas', style: theme.textTheme.labelLarge),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Cores pré-programadas',
+                style: theme.textTheme.labelLarge,
+              ),
+            ),
+            TextButton.icon(
+              key: const ValueKey('drawing-bg-transparent-btn'),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              icon: const Icon(LucideIcons.ban, size: 14),
+              label: const Text('Transparente'),
+              onPressed: () => _applyHsv(_hsv, nextAlpha: 0.0),
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -223,7 +360,9 @@ class _DrawingBackgroundPickerBodyState
               Tooltip(
                 message: preset.label,
                 child: InkWell(
-                  key: ValueKey('drawing-bg-preset-${preset.argb.toRadixString(16)}'),
+                  key: ValueKey(
+                    'drawing-bg-preset-${preset.argb.toRadixString(16)}',
+                  ),
                   borderRadius: BorderRadius.circular(18),
                   onTap: () => _applyPreset(preset.argb),
                   child: Container(
@@ -233,13 +372,15 @@ class _DrawingBackgroundPickerBodyState
                       color: Color(preset.argb),
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: _currentArgb == preset.argb
+                        color: _currentRgbOpaque == preset.argb && _alpha > 0.01
                             ? scheme.primary
                             : scheme.outlineVariant,
-                        width: _currentArgb == preset.argb ? 3.0 : 1.2,
+                        width: _currentRgbOpaque == preset.argb && _alpha > 0.01
+                            ? 3.0
+                            : 1.2,
                       ),
                     ),
-                    child: _currentArgb == preset.argb
+                    child: _currentRgbOpaque == preset.argb && _alpha > 0.01
                         ? Icon(
                             Icons.check,
                             size: 16,
@@ -253,30 +394,80 @@ class _DrawingBackgroundPickerBodyState
               ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+        // Slider de transparência/opacidade do fundo
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Opacidade do fundo',
+                style: theme.textTheme.labelLarge,
+              ),
+            ),
+            Text(
+              '${(_alpha * 100).round()}%',
+              key: const ValueKey('drawing-bg-opacity-label'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        Slider(
+          key: const ValueKey('drawing-bg-opacity-slider'),
+          value: _alpha,
+          min: 0.0,
+          max: 1.0,
+          divisions: 20,
+          label: '${(_alpha * 100).round()}%',
+          onChanged: (v) => _applyHsv(_hsv, nextAlpha: v),
+        ),
+        const SizedBox(height: 8),
         Text('Cor personalizada', style: theme.textTheme.labelLarge),
         const SizedBox(height: 8),
         _SaturationValueBox(
           hsv: _hsv,
           onChanged: (sv) => _applyHsv(
             _hsv.withSaturation(sv.$1).withValue(sv.$2),
+            nextAlpha: _alpha <= 0.01 ? 1.0 : _alpha,
           ),
         ),
         const SizedBox(height: 10),
         _HueSlider(
           hue: _hsv.hue,
-          onChanged: (h) => _applyHsv(_hsv.withHue(h)),
+          onChanged: (h) => _applyHsv(
+            _hsv.withHue(h),
+            nextAlpha: _alpha <= 0.01 ? 1.0 : _alpha,
+          ),
         ),
         const SizedBox(height: 12),
         Row(
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: currentColor,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: scheme.outlineVariant),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 42,
+                height: 42,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const CustomPaint(
+                      painter: CheckerboardPainter(cellSize: 7),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: currentColor,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: _hasBorder
+                              ? Color(_borderColorArgb)
+                              : scheme.outlineVariant,
+                          width: _hasBorder ? _borderWidth.clamp(1.0, 4.0) : 1,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -301,6 +492,118 @@ class _DrawingBackgroundPickerBodyState
             ),
           ],
         ),
+        if (hasStyleCallbacks) ...[
+          const SizedBox(height: 16),
+          const Divider(height: 1),
+          const SizedBox(height: 12),
+          Text('Contorno e sombra', style: theme.textTheme.labelLarge),
+          const SizedBox(height: 4),
+          if (widget.onHasShadowChanged != null)
+            SwitchListTile(
+              key: const ValueKey('drawing-shadow-switch'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Sombra atrás do desenho'),
+              value: _hasShadow,
+              onChanged: (v) {
+                setState(() => _hasShadow = v);
+                widget.onHasShadowChanged?.call(v);
+              },
+            ),
+          if (widget.onHasBorderChanged != null)
+            SwitchListTile(
+              key: const ValueKey('drawing-border-switch'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Contorno (borda)'),
+              value: _hasBorder,
+              onChanged: (v) {
+                setState(() => _hasBorder = v);
+                widget.onHasBorderChanged?.call(v);
+              },
+            ),
+          if (_hasBorder &&
+              (widget.onBorderColorChanged != null ||
+                  widget.onBorderWidthChanged != null)) ...[
+            if (widget.onBorderColorChanged != null) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in kDrawingBorderPresets)
+                    Tooltip(
+                      message: preset.label,
+                      child: InkWell(
+                        key: ValueKey(
+                          'drawing-border-color-${preset.argb.toRadixString(16)}',
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          setState(() => _borderColorArgb = preset.argb);
+                          widget.onBorderColorChanged?.call(preset.argb);
+                        },
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: Color(preset.argb),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _borderColorArgb == preset.argb
+                                  ? scheme.primary
+                                  : scheme.outlineVariant,
+                              width: _borderColorArgb == preset.argb ? 2.8 : 1.1,
+                            ),
+                          ),
+                          child: _borderColorArgb == preset.argb
+                              ? Icon(
+                                  Icons.check,
+                                  size: 13,
+                                  color: Color(preset.argb).computeLuminance() <
+                                          0.42
+                                      ? Colors.white
+                                      : Colors.black87,
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (widget.onBorderWidthChanged != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Espessura do contorno',
+                      style: theme.textTheme.labelMedium,
+                    ),
+                  ),
+                  Text(
+                    '${_borderWidth.toStringAsFixed(1)} px',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                key: const ValueKey('drawing-border-width-slider'),
+                value: _borderWidth,
+                min: 1.0,
+                max: 6.0,
+                divisions: 10,
+                onChanged: (v) {
+                  setState(() => _borderWidth = v);
+                  widget.onBorderWidthChanged?.call(v);
+                },
+              ),
+            ],
+          ],
+        ],
       ],
     );
   }

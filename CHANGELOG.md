@@ -4,6 +4,41 @@ Todas as mudanças relevantes do **Study Notes (Caderno de Estudos)** são docum
 
 ---
 
+## [1.7.0] — 2026-12-20
+
+### Adicionado
+- **Pastas dentro da matéria (subdivisão de notas)** (Desktop e Mobile):
+  - Nova tabela `folders` e coluna `folderId` nas notas (migração SQLite/Drift v3), com suporte completo a Backup/Restore (`.studybackup`, mantendo compatibilidade com backups antigos).
+  - Botão **Nova pasta**, navegação por breadcrumb clicável, movimentação de notas entre pastas e criação de notas diretamente dentro da pasta aberta.
+  - Ao excluir uma pasta que contém notas, o aplicativo pergunta se deseja **Manter notas na matéria** ou **Enviar tudo para lixeira**.
+- **Sombra, contorno e transparência de fundo no "Inserir desenho" (`DrawingPad`)**:
+  - Slider de opacidade do fundo (`0%–100%`) e botão **Transparente** (com quadriculado de transparência `CheckerboardPainter` na prévia).
+  - Controles de **Sombra atrás** e **Contorno (borda)** com paleta de cores e slider de espessura (`1.0–6.0 px`).
+  - Contraste automático das pautas/grade/pontos e persistência nas caixas flutuantes, miniaturas e exportação.
+- **Redimensionamento na Caneta → Selecionar e mover (`S`)**:
+  - 8 alças de redimensionamento ao redor dos traços selecionados (proporcional nos cantos, livre com `Shift`, eixo único nas laterais).
+  - Preview ao vivo com indicador de porcentagem (`%`) e commit único no histórico de desfazer/refazer.
+- **Melhorias de ângulo na Régua (`R`)**:
+  - Modos de travamento **Livre**, **15°**, **45°** e **Fixo** (presets `0°`, `30°`, `45°`, `60°`, `90°` e ajuste fino `±1°`/slider) disponíveis na barra Desktop e no *BottomSheet* Mobile.
+  - Guia visual de transferidor com linha de base tracejada, arco colorido (verde quando travado, azul quando livre) e indicador de ângulo deslocado do cursor/dedo.
+- **Escolha de modo na exportação PDF**:
+  - Diálogo ao exportar nota ou matéria permitindo escolher entre **Fiel à folha (visual)** (papel, pautas, posições, imagens, desenhos, tinta e continuação automática para notas longas) e **Modo limpo (impressão)** (fundo branco econômico com texto rico paginado).
+- **Testes automatizados**: novos arquivos `test/v170_drawing_and_ink_test.dart` e `test/v170_video_folders_export_test.dart`.
+
+### Corrigido / Melhorado
+- **Atalhos, pan com botão direito e scroll no "Inserir desenho" (`DrawingPad`)**:
+  - Foco dedicado (`_padFocusNode`) restaurado após interações na barra, pickers e saída da edição inline de caixas de texto, mantendo os atalhos sempre ativos.
+  - Pan com **botão direito**, botão do meio ou `Espaço + clique esquerdo`, além de scroll e `Ctrl/Cmd + scroll` ancorados na posição do cursor.
+- **Barra superior discreta nas caixas de desenho flutuantes**:
+  - Removida a aba cinza fixa acima do desenho: agora ela aparece apenas ao passar o mouse / selecionar / arrastar no Desktop e apenas no modo **Mover** no Mobile, com transparência renderizada em passe único.
+- **Inserir vídeo (links YouTube/Vimeo) e alinhamento na pauta**:
+  - Player embarcado carregado via wrapper HTML com `baseUrl` e `referrerpolicy="strict-origin-when-cross-origin"` (corrigindo Erro 153 no Android WebView e Windows WebView2), modal expandido fora do `InteractiveViewer` e miniatura com fallback offline.
+  - Altura do bloco de vídeo travada em múltiplo inteiro exato de `lineSpacing` via `SnapHeightToStep` (compartilhado com o bloco de código), evitando desalinhamento das linhas abaixo.
+- **Exportação multi-folha em PDF e Markdown**:
+  - Desserialização completa de todas as folhas (folhas 2+ com formatação rica), posicionamento proporcional de imagens, desenhos flutuantes (com borda, sombra e transparência) e tinta da página sobreposta sem arquivos órfãos no ZIP do Markdown.
+
+---
+
 ## [1.6.1] — 2026-12-20
 
 ### Adicionado

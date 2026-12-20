@@ -89,7 +89,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
       ref.read(selectedNoteIdProvider.notifier).state = result.noteId;
     }
 
-    Future<void> createNote() async {
+    Future<void> createNote({String? folderId}) async {
       try {
         var targetId = selectedSubjectId;
         if (targetId == null) {
@@ -103,7 +103,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
         }
         final noteId = await ref
             .read(noteRepositoryProvider)
-            .createNote(subjectId: targetId);
+            .createNote(subjectId: targetId, folderId: folderId);
         ref.read(selectedSubjectIdProvider.notifier).state = targetId;
         ref.read(workspaceSectionProvider.notifier).state =
             WorkspaceSection.subject;
@@ -297,6 +297,8 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                                     .read(selectedNoteIdProvider.notifier)
                                     .state = n.id,
                                 onCreateNote: () => unawaited(createNote()),
+                                onCreateNoteInFolder: (folderId) =>
+                                    unawaited(createNote(folderId: folderId)),
                               ),
                             )
                           : NoteEditorPane(

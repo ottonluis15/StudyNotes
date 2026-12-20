@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,10 +7,80 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../../core/layout/breakpoints.dart';
 import '../../application/video_link.dart';
 
-/// Player incorporado para YouTube e Vimeo via WebView, com atualização direta
-/// ao saltar para marcações de timestamp e fallback seguro por plataforma.
+/// Abre o player de vídeo em um modal limpo fora do `InteractiveViewer`,
+/// garantindo reprodução e controles sem distorção de zoom no Android e Desktop.
+Future<void> showVideoPlayerModal(
+  BuildContext context, {
+  required VideoLink link,
+  VoidCallback? onOpenExternal,
+}) async {
+  final isCompact = Breakpoints.isCompact(context);
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => Dialog(
+      insetPadding: EdgeInsets.all(isCompact ? 12 : 32),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 920),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.video, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      link.seconds > 0
+                          ? '${link.provider} · ${VideoLink.formatTimestamp(link.seconds)}'
+                          : link.provider,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
+                  if (onOpenExternal != null)
+                    IconButton(
+                      tooltip: 'Abrir no navegador',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      onPressed: onOpenExternal,
+                    ),
+                  IconButton(
+                    tooltip: 'Fechar player',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close, size: 19),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ),
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: NoteVideoPlayer(
+                link: link,
+                autoplay: true,
+                onOpenExternal: onOpenExternal,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Player incorporado para YouTube e Vimeo via WebView, utilizando wrapper HTML
+/// com `referrerpolicy="strict-origin-when-cross-origin"` para evitar bloqueio
+/// Erro 153 em WebView Android / WebView2 Windows.
 class NoteVideoPlayer extends StatefulWidget {
   const NoteVideoPlayer({
     super.key,
@@ -32,6 +103,17 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
   InAppWebViewController? _controller;
   bool _failed = false;
 
+  static const Set<String> _allowedHosts = {
+    'youtube.com',
+    'www.youtube.com',
+    'm.youtube.com',
+    'www.youtube-nocookie.com',
+    'youtu.be',
+    'vimeo.com',
+    'www.vimeo.com',
+    'player.vimeo.com',
+  };
+
   static bool get _supportsEmbeddedWebView =>
       Platform.isAndroid ||
       Platform.isIOS ||
@@ -43,9 +125,55 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
         autoplay: widget.autoplay,
       );
 
-  URLRequest _buildRequest(Uri uri) => URLRequest(
-        url: WebUri(uri.toString()),
-        headers: const {'Referer': 'https://com.example.study_notes/'},
+  WebUri get _baseUri => WebUri(
+        widget.link.provider == 'YouTube'
+            ? 'https://www.youtube.com'
+            : 'https://player.vimeo.com',
+      );
+
+  String _buildEmbedHtml(Uri uri) {
+    final escapedUrl = const HtmlEscape(HtmlEscapeMode.attribute)
+        .convert(uri.toString());
+    return '''<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+    iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <iframe
+    src="$escapedUrl"
+    title="Player de vídeo"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+    referrerpolicy="strict-origin-when-cross-origin"
+    allowfullscreen>
+  </iframe>
+</body>
+</html>''';
+  }
+
+  InAppWebViewInitialData _buildInitialData(Uri uri) => InAppWebViewInitialData(
+        data: _buildEmbedHtml(uri),
+        baseUrl: _baseUri,
+        historyUrl: _baseUri,
       );
 
   Future<WebViewEnvironment?> _initEnvironment() async {
@@ -75,7 +203,13 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
       _failed = false;
       final ctrl = _controller;
       if (ctrl != null) {
-        unawaited(ctrl.loadUrl(urlRequest: _buildRequest(nextUri)));
+        unawaited(
+          ctrl.loadData(
+            data: _buildEmbedHtml(nextUri),
+            baseUrl: _baseUri,
+            historyUrl: _baseUri,
+          ),
+        );
       }
     }
   }
@@ -84,7 +218,13 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
     setState(() => _failed = false);
     final ctrl = _controller;
     if (ctrl != null) {
-      unawaited(ctrl.loadUrl(urlRequest: _buildRequest(_embedUri)));
+      unawaited(
+        ctrl.loadData(
+          data: _buildEmbedHtml(_embedUri),
+          baseUrl: _baseUri,
+          historyUrl: _baseUri,
+        ),
+      );
     }
   }
 
@@ -113,25 +253,40 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
         }
         return InAppWebView(
           webViewEnvironment: snapshot.data,
-          initialUrlRequest: _buildRequest(_embedUri),
+          initialData: _buildInitialData(_embedUri),
           initialSettings: InAppWebViewSettings(
             allowsInlineMediaPlayback: true,
             mediaPlaybackRequiresUserGesture: !widget.autoplay,
             javaScriptEnabled: true,
+            domStorageEnabled: true,
             allowFileAccess: false,
             allowContentAccess: false,
             useShouldOverrideUrlLoading: true,
+            useHybridComposition: true,
+            mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
           ),
           onWebViewCreated: (controller) => _controller = controller,
           shouldOverrideUrlLoading: (_, action) async {
             final uri = action.request.url;
             if (!action.isForMainFrame) return NavigationActionPolicy.ALLOW;
-            return uri?.scheme == 'https' && uri?.host == _embedUri.host
+            if (uri == null) return NavigationActionPolicy.ALLOW;
+            if (uri.scheme == 'about' || uri.scheme == 'data') {
+              return NavigationActionPolicy.ALLOW;
+            }
+            return uri.scheme == 'https' &&
+                    _allowedHosts.contains(uri.host.toLowerCase())
                 ? NavigationActionPolicy.ALLOW
                 : NavigationActionPolicy.CANCEL;
           },
           onReceivedError: (_, request, error) {
             if (request.isForMainFrame == true && mounted) {
+              setState(() => _failed = true);
+            }
+          },
+          onReceivedHttpError: (_, request, response) {
+            if (request.isForMainFrame == true &&
+                (response.statusCode ?? 200) >= 400 &&
+                mounted) {
               setState(() => _failed = true);
             }
           },

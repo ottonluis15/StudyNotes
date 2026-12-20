@@ -5,6 +5,7 @@ part of 'note_dao.dart';
 // ignore_for_file: type=lint
 mixin _$NoteDaoMixin on DatabaseAccessor<AppDatabase> {
   $NotesTableTable get notesTable => attachedDatabase.notesTable;
+  $FoldersTableTable get foldersTable => attachedDatabase.foldersTable;
   $SubjectsTableTable get subjectsTable => attachedDatabase.subjectsTable;
   $NoteBlocksTableTable get noteBlocksTable => attachedDatabase.noteBlocksTable;
   $TagsTableTable get tagsTable => attachedDatabase.tagsTable;
@@ -18,6 +19,8 @@ class NoteDaoManager {
   NoteDaoManager(this._db);
   $$NotesTableTableTableManager get notesTable =>
       $$NotesTableTableTableManager(_db.attachedDatabase, _db.notesTable);
+  $$FoldersTableTableTableManager get foldersTable =>
+      $$FoldersTableTableTableManager(_db.attachedDatabase, _db.foldersTable);
   $$SubjectsTableTableTableManager get subjectsTable =>
       $$SubjectsTableTableTableManager(_db.attachedDatabase, _db.subjectsTable);
   $$NoteBlocksTableTableTableManager get noteBlocksTable =>

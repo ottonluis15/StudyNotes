@@ -28,6 +28,42 @@ enum DrawingPaperStyle {
   }
 }
 
+/// Modos de encaixe angular da régua.
+enum RulerSnapMode {
+  free('Livre'),
+  step15('15°'),
+  step45('45°'),
+  fixed('Fixo');
+
+  const RulerSnapMode(this.label);
+  final String label;
+}
+
+/// Resultado calculado da régua com ponto final, ângulo matemático (0° para
+/// direita, 90° para cima, 180° para esquerda, -90° para baixo), indicação de
+/// encaixe e comprimento em pixels lógicos.
+class RulerSnapResult {
+  const RulerSnapResult({
+    required this.end,
+    required this.angleDeg,
+    required this.snapped,
+    required this.lengthPx,
+  });
+
+  final Offset end;
+  final double angleDeg;
+  final bool snapped;
+  final double lengthPx;
+
+  String get formattedAngle {
+    final normalized = angleDeg.abs() < 0.05 ? 0.0 : angleDeg;
+    if (snapped || (normalized - normalized.round()).abs() < 0.05) {
+      return '${normalized.round()}°';
+    }
+    return '${normalized.toStringAsFixed(1).replaceAll('.', ',')}°';
+  }
+}
+
 class InkPoint {
   const InkPoint(this.position, this.pressure, this.tilt, this.orientation);
 
@@ -204,28 +240,107 @@ class InkStroke {
 
   /// Ajusta o ponto final da régua para múltiplos de 45° quando solicitado
   /// (tecla Shift ou proximidade angular inferior a 3,5°).
-  static Offset snapRulerEnd(
+  /// Calcula o ponto final da régua com encaixe magnético conforme [snapMode].
+  static RulerSnapResult computeRulerEnd(
     Offset origin,
     Offset target, {
+    RulerSnapMode snapMode = RulerSnapMode.step15,
+    double fixedAngleDeg = 0.0,
     bool forceSnap = false,
+    bool disableSnap = false,
     Size pageBounds = inkPage,
   }) {
     final diff = target - origin;
     final length = diff.distance;
-    if (length < 1.0) return target;
-    final angle = math.atan2(diff.dy, diff.dx);
-    const step = math.pi / 4; // 45 graus
-    final nearest = (angle / step).round() * step;
-    final deltaAngle = (angle - nearest).abs();
-    const threshold = 3.5 * math.pi / 180;
-    if (!forceSnap && deltaAngle > threshold) return target;
+    if (length < 1.0) {
+      return RulerSnapResult(
+        end: target,
+        angleDeg: 0.0,
+        snapped: false,
+        lengthPx: 0.0,
+      );
+    }
 
-    final snapped = origin + Offset(math.cos(nearest), math.sin(nearest)) * length;
-    return Offset(
-      snapped.dx.clamp(0.0, pageBounds.width),
-      snapped.dy.clamp(0.0, pageBounds.height),
+    // Convenção matemática: eixo Y invertido em relação à tela (90° aponta para cima).
+    final mathAngleRad = math.atan2(-diff.dy, diff.dx);
+    final rawDeg = mathAngleRad * 180.0 / math.pi;
+
+    double finalDeg = rawDeg;
+    bool snapped = false;
+
+    if (!disableSnap) {
+      if (snapMode == RulerSnapMode.fixed) {
+        final fixedRad = fixedAngleDeg * math.pi / 180.0;
+        final dir = Offset(math.cos(fixedRad), -math.sin(fixedRad));
+        final projectedLen = diff.dx * dir.dx + diff.dy * dir.dy;
+        final signedLen = projectedLen < 0 ? -length : length;
+        finalDeg = signedLen < 0
+            ? ((fixedAngleDeg + 180.0 + 180.0) % 360.0) - 180.0
+            : fixedAngleDeg;
+        final end = origin + dir * signedLen;
+        return RulerSnapResult(
+          end: Offset(
+            end.dx.clamp(0.0, pageBounds.width),
+            end.dy.clamp(0.0, pageBounds.height),
+          ),
+          angleDeg: finalDeg,
+          snapped: true,
+          lengthPx: signedLen.abs(),
+        );
+      }
+
+      final stepDeg = switch (snapMode) {
+        RulerSnapMode.step45 => 45.0,
+        RulerSnapMode.step15 => 15.0,
+        RulerSnapMode.free => forceSnap ? 15.0 : 0.0,
+        RulerSnapMode.fixed => 0.0,
+      };
+      if (stepDeg > 0.0) {
+        final nearestDeg = (rawDeg / stepDeg).round() * stepDeg;
+        final deltaDeg = (rawDeg - nearestDeg).abs();
+        const thresholdDeg = 4.0;
+        if (forceSnap || deltaDeg <= thresholdDeg) {
+          finalDeg = nearestDeg == -180.0 ? 180.0 : nearestDeg;
+          snapped = true;
+        }
+      }
+    }
+
+    final outRad = finalDeg * math.pi / 180.0;
+    final end = snapped
+        ? origin + Offset(math.cos(outRad), -math.sin(outRad)) * length
+        : target;
+    final clamped = Offset(
+      end.dx.clamp(0.0, pageBounds.width),
+      end.dy.clamp(0.0, pageBounds.height),
+    );
+    return RulerSnapResult(
+      end: clamped,
+      angleDeg: finalDeg,
+      snapped: snapped,
+      lengthPx: (clamped - origin).distance,
     );
   }
+
+  /// Mantém compatibilidade com chamadas legadas da régua (default `step45`).
+  static Offset snapRulerEnd(
+    Offset origin,
+    Offset target, {
+    bool forceSnap = false,
+    RulerSnapMode snapMode = RulerSnapMode.step45,
+    double fixedAngleDeg = 0.0,
+    bool disableSnap = false,
+    Size pageBounds = inkPage,
+  }) =>
+      computeRulerEnd(
+        origin,
+        target,
+        snapMode: snapMode,
+        fixedAngleDeg: fixedAngleDeg,
+        forceSnap: forceSnap,
+        disableSnap: disableSnap,
+        pageBounds: pageBounds,
+      ).end;
 
   /// Codifica os pontos no formato binário little-endian (20 bytes/ponto).
   late final Uint8List bytes = () {
@@ -291,6 +406,40 @@ class InkStroke {
         points.map((p) => p.shifted(delta)).toList(),
         opacity: opacity,
       );
+
+  /// Redimensiona o traço em torno de [anchor] preservando pressão e opacidade.
+  InkStroke scaled({
+    required Offset anchor,
+    required double scaleX,
+    required double scaleY,
+    bool scaleWidth = true,
+  }) {
+    final avgScale = math.sqrt((scaleX * scaleY).abs());
+    final nextWidth = (scaleWidth && !isFill)
+        ? (width * avgScale).clamp(1.0, 36.0).toDouble()
+        : width;
+    final transformed = points
+        .map(
+          (p) => InkPoint(
+            Offset(
+              anchor.dx + (p.position.dx - anchor.dx) * scaleX,
+              anchor.dy + (p.position.dy - anchor.dy) * scaleY,
+            ),
+            p.pressure,
+            p.tilt,
+            p.orientation,
+          ),
+        )
+        .toList(growable: false);
+    return InkStroke(
+      uuid.v4(),
+      tool,
+      argb,
+      nextWidth,
+      transformed,
+      opacity: opacity,
+    );
+  }
 
   InkStroke recolored(int nextArgb) => InkStroke(
         uuid.v4(),

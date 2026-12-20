@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/providers.dart';
 import '../../../data/local/daos/note_dao.dart';
+import '../domain/folder_entity.dart';
 import '../domain/note_entity.dart';
 
 final noteSortOrderProvider = StateProvider<NoteSortOrder>(
@@ -56,4 +57,9 @@ final trashedNotesProvider = StreamProvider<List<NoteEntity>>((ref) {
 
 final trashCountProvider = StreamProvider<int>((ref) {
   return ref.watch(noteRepositoryProvider).watchTrashCount();
+});
+
+final foldersBySubjectProvider =
+    StreamProvider.family<List<FolderEntity>, String>((ref, subjectId) {
+  return ref.watch(noteRepositoryProvider).watchFolders(subjectId);
 });

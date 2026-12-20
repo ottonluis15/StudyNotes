@@ -188,6 +188,11 @@ class VideoLink {
 
   Uri get embed => embedAt(seconds);
 
+  /// Miniatura pública para exibição rápida no card (disponível para YouTube).
+  Uri? get thumbnailUri => provider == 'YouTube'
+      ? Uri.https('i.ytimg.com', '/vi/$id/hqdefault.jpg')
+      : null;
+
   Uri embedAt(int targetSeconds, {bool autoplay = false}) {
     final s = targetSeconds.clamp(0, 2147483647);
     if (provider == 'YouTube') {
@@ -196,6 +201,8 @@ class VideoLink {
         '/embed/$id',
         {
           'playsinline': '1',
+          'rel': '0',
+          'modestbranding': '1',
           if (s > 0) 'start': '$s',
           if (autoplay) 'autoplay': '1',
         },

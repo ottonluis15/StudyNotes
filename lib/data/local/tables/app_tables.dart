@@ -21,6 +21,28 @@ class SubjectsTable extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
+/// Tabela `folders`: subpastas opcionais dentro de uma matéria.
+@DataClassName('FolderRow')
+class FoldersTable extends Table {
+  @override
+  String get tableName => 'folders';
+
+  TextColumn get id => text()();
+  TextColumn get subjectId =>
+      text().references(SubjectsTable, #id, onDelete: KeyAction.cascade)();
+  TextColumn get name => text()();
+  TextColumn get colorHex => text().nullable()();
+  TextColumn get iconKey => text().withDefault(const Constant('folder'))();
+  TextColumn get sortOrder => text()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+  IntColumn get deletedAt => integer().nullable()();
+  TextColumn get deleteBatchId => text().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
 /// Tabela `notes`: arquivos de anotação dentro de uma matéria.
 @DataClassName('NoteRow')
 class NotesTable extends Table {
@@ -30,6 +52,11 @@ class NotesTable extends Table {
   TextColumn get id => text()();
   TextColumn get subjectId =>
       text().references(SubjectsTable, #id, onDelete: KeyAction.cascade)();
+  TextColumn get folderId => text().nullable().references(
+        FoldersTable,
+        #id,
+        onDelete: KeyAction.setNull,
+      )();
   TextColumn get title => text().withDefault(const Constant('Sem título'))();
   TextColumn get previewText => text().withDefault(const Constant(''))();
   BoolColumn get hasDrawings => boolean().withDefault(const Constant(false))();

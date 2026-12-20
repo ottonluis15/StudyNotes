@@ -332,6 +332,10 @@ class FloatingDrawingItem {
     this.locked = false,
     this.paper = DrawingPaperStyle.blank,
     this.backgroundColorArgb = 0xFFFFFFFF,
+    this.hasShadow = false,
+    this.hasBorder = true,
+    this.borderColorArgb = 0xFFCBD5E1,
+    this.borderWidth = 1.5,
     this.strokes = const [],
     this.textBoxes = const [],
   });
@@ -345,6 +349,10 @@ class FloatingDrawingItem {
   final bool locked;
   final DrawingPaperStyle paper;
   final int backgroundColorArgb;
+  final bool hasShadow;
+  final bool hasBorder;
+  final int borderColorArgb;
+  final double borderWidth;
   final List<InkStroke> strokes;
   final List<DrawingTextBox> textBoxes;
 
@@ -360,6 +368,10 @@ class FloatingDrawingItem {
     bool? locked,
     DrawingPaperStyle? paper,
     int? backgroundColorArgb,
+    bool? hasShadow,
+    bool? hasBorder,
+    int? borderColorArgb,
+    double? borderWidth,
     List<InkStroke>? strokes,
     List<DrawingTextBox>? textBoxes,
   }) {
@@ -373,6 +385,10 @@ class FloatingDrawingItem {
       locked: locked ?? this.locked,
       paper: paper ?? this.paper,
       backgroundColorArgb: backgroundColorArgb ?? this.backgroundColorArgb,
+      hasShadow: hasShadow ?? this.hasShadow,
+      hasBorder: hasBorder ?? this.hasBorder,
+      borderColorArgb: borderColorArgb ?? this.borderColorArgb,
+      borderWidth: borderWidth ?? this.borderWidth,
       strokes: strokes ?? this.strokes,
       textBoxes: textBoxes ?? this.textBoxes,
     );
@@ -387,6 +403,10 @@ class FloatingDrawingItem {
         'locked': locked,
         'paper': paper.key,
         'bgColor': backgroundColorArgb,
+        'hasShadow': hasShadow,
+        'hasBorder': hasBorder,
+        'borderColor': borderColorArgb,
+        'borderWidth': borderWidth,
         if (textBoxes.isNotEmpty)
           'textBoxes': DrawingTextBox.listToJson(textBoxes),
       };
@@ -413,6 +433,11 @@ class FloatingDrawingItem {
       locked: map['locked'] == true,
       paper: DrawingPaperStyle.fromKey(map['paper']),
       backgroundColorArgb: (map['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+      hasShadow: map['hasShadow'] == true,
+      hasBorder: map['hasBorder'] is bool ? map['hasBorder'] as bool : true,
+      borderColorArgb: (map['borderColor'] as num?)?.toInt() ?? 0xFFCBD5E1,
+      borderWidth:
+          ((map['borderWidth'] as num?)?.toDouble() ?? 1.5).clamp(1.0, 6.0),
       strokes: List.unmodifiable(strokes),
       textBoxes: DrawingTextBox.listFromJson(map['textBoxes']),
     );

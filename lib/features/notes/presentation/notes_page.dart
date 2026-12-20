@@ -71,6 +71,8 @@ class NotesPage extends ConsumerWidget {
                 if (!inWorkspace) context.push('/notes/${note.id}');
               },
               onCreateNote: () => _createAndOpenNote(context, ref),
+              onCreateNoteInFolder: (folderId) =>
+                  _createAndOpenNote(context, ref, folderId: folderId),
             );
           },
         ),
@@ -78,11 +80,15 @@ class NotesPage extends ConsumerWidget {
     );
   }
 
-  Future<void> _createAndOpenNote(BuildContext context, WidgetRef ref) async {
+  Future<void> _createAndOpenNote(
+    BuildContext context,
+    WidgetRef ref, {
+    String? folderId,
+  }) async {
     try {
       final noteId = await ref
           .read(noteRepositoryProvider)
-          .createNote(subjectId: subjectId);
+          .createNote(subjectId: subjectId, folderId: folderId);
       if (!context.mounted) return;
       ref.read(selectedNoteIdProvider.notifier).state = noteId;
       if (!inWorkspace) await context.push('/notes/$noteId');

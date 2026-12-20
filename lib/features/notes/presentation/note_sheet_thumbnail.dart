@@ -216,14 +216,36 @@ class NoteSheetThumbnail extends ConsumerWidget {
                           top: drw.y,
                           width: drw.width,
                           height: drw.height,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: CustomPaint(
-                              painter: InkPagePainter(
-                                drw.strokes,
-                                paper: drw.paper,
-                                backgroundColorArgb: drw.backgroundColorArgb,
-                                textBoxes: drw.textBoxes,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              border: drw.hasBorder
+                                  ? Border.all(
+                                      color: Color(drw.borderColorArgb),
+                                      width: drw.borderWidth,
+                                    )
+                                  : null,
+                              boxShadow: drw.hasShadow
+                                  ? [
+                                      BoxShadow(
+                                        color:
+                                            Colors.black.withValues(alpha: 0.2),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: CustomPaint(
+                                painter: InkPagePainter(
+                                  drw.strokes,
+                                  paper: drw.paper,
+                                  backgroundColorArgb: drw.backgroundColorArgb,
+                                  fallbackIsDark: isDark,
+                                  textBoxes: drw.textBoxes,
+                                ),
                               ),
                             ),
                           ),

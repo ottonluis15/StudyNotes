@@ -518,6 +518,517 @@ class SubjectsTableCompanion extends UpdateCompanion<SubjectRow> {
   }
 }
 
+class $FoldersTableTable extends FoldersTable
+    with TableInfo<$FoldersTableTable, FolderRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FoldersTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _subjectIdMeta =
+      const VerificationMeta('subjectId');
+  @override
+  late final GeneratedColumn<String> subjectId = GeneratedColumn<String>(
+      'subject_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+      'name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _colorHexMeta =
+      const VerificationMeta('colorHex');
+  @override
+  late final GeneratedColumn<String> colorHex = GeneratedColumn<String>(
+      'color_hex', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _iconKeyMeta =
+      const VerificationMeta('iconKey');
+  @override
+  late final GeneratedColumn<String> iconKey = GeneratedColumn<String>(
+      'icon_key', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('folder'));
+  static const VerificationMeta _sortOrderMeta =
+      const VerificationMeta('sortOrder');
+  @override
+  late final GeneratedColumn<String> sortOrder = GeneratedColumn<String>(
+      'sort_order', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _deletedAtMeta =
+      const VerificationMeta('deletedAt');
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+      'deleted_at', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _deleteBatchIdMeta =
+      const VerificationMeta('deleteBatchId');
+  @override
+  late final GeneratedColumn<String> deleteBatchId = GeneratedColumn<String>(
+      'delete_batch_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        subjectId,
+        name,
+        colorHex,
+        iconKey,
+        sortOrder,
+        createdAt,
+        updatedAt,
+        deletedAt,
+        deleteBatchId
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'folders';
+  @override
+  VerificationContext validateIntegrity(Insertable<FolderRow> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('subject_id')) {
+      context.handle(_subjectIdMeta,
+          subjectId.isAcceptableOrUnknown(data['subject_id']!, _subjectIdMeta));
+    } else if (isInserting) {
+      context.missing(_subjectIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+          _nameMeta, name.isAcceptableOrUnknown(data['name']!, _nameMeta));
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('color_hex')) {
+      context.handle(_colorHexMeta,
+          colorHex.isAcceptableOrUnknown(data['color_hex']!, _colorHexMeta));
+    }
+    if (data.containsKey('icon_key')) {
+      context.handle(_iconKeyMeta,
+          iconKey.isAcceptableOrUnknown(data['icon_key']!, _iconKeyMeta));
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(_sortOrderMeta,
+          sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta));
+    } else if (isInserting) {
+      context.missing(_sortOrderMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(_deletedAtMeta,
+          deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta));
+    }
+    if (data.containsKey('delete_batch_id')) {
+      context.handle(
+          _deleteBatchIdMeta,
+          deleteBatchId.isAcceptableOrUnknown(
+              data['delete_batch_id']!, _deleteBatchIdMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  FolderRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FolderRow(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      subjectId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}subject_id'])!,
+      name: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
+      colorHex: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}color_hex']),
+      iconKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}icon_key'])!,
+      sortOrder: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}sort_order'])!,
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}created_at'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}updated_at'])!,
+      deletedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}deleted_at']),
+      deleteBatchId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}delete_batch_id']),
+    );
+  }
+
+  @override
+  $FoldersTableTable createAlias(String alias) {
+    return $FoldersTableTable(attachedDatabase, alias);
+  }
+}
+
+class FolderRow extends DataClass implements Insertable<FolderRow> {
+  final String id;
+  final String subjectId;
+  final String name;
+  final String? colorHex;
+  final String iconKey;
+  final String sortOrder;
+  final int createdAt;
+  final int updatedAt;
+  final int? deletedAt;
+  final String? deleteBatchId;
+  const FolderRow(
+      {required this.id,
+      required this.subjectId,
+      required this.name,
+      this.colorHex,
+      required this.iconKey,
+      required this.sortOrder,
+      required this.createdAt,
+      required this.updatedAt,
+      this.deletedAt,
+      this.deleteBatchId});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['subject_id'] = Variable<String>(subjectId);
+    map['name'] = Variable<String>(name);
+    if (!nullToAbsent || colorHex != null) {
+      map['color_hex'] = Variable<String>(colorHex);
+    }
+    map['icon_key'] = Variable<String>(iconKey);
+    map['sort_order'] = Variable<String>(sortOrder);
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    if (!nullToAbsent || deleteBatchId != null) {
+      map['delete_batch_id'] = Variable<String>(deleteBatchId);
+    }
+    return map;
+  }
+
+  FoldersTableCompanion toCompanion(bool nullToAbsent) {
+    return FoldersTableCompanion(
+      id: Value(id),
+      subjectId: Value(subjectId),
+      name: Value(name),
+      colorHex: colorHex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(colorHex),
+      iconKey: Value(iconKey),
+      sortOrder: Value(sortOrder),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      deleteBatchId: deleteBatchId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deleteBatchId),
+    );
+  }
+
+  factory FolderRow.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FolderRow(
+      id: serializer.fromJson<String>(json['id']),
+      subjectId: serializer.fromJson<String>(json['subjectId']),
+      name: serializer.fromJson<String>(json['name']),
+      colorHex: serializer.fromJson<String?>(json['colorHex']),
+      iconKey: serializer.fromJson<String>(json['iconKey']),
+      sortOrder: serializer.fromJson<String>(json['sortOrder']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      deleteBatchId: serializer.fromJson<String?>(json['deleteBatchId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'subjectId': serializer.toJson<String>(subjectId),
+      'name': serializer.toJson<String>(name),
+      'colorHex': serializer.toJson<String?>(colorHex),
+      'iconKey': serializer.toJson<String>(iconKey),
+      'sortOrder': serializer.toJson<String>(sortOrder),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'deleteBatchId': serializer.toJson<String?>(deleteBatchId),
+    };
+  }
+
+  FolderRow copyWith(
+          {String? id,
+          String? subjectId,
+          String? name,
+          Value<String?> colorHex = const Value.absent(),
+          String? iconKey,
+          String? sortOrder,
+          int? createdAt,
+          int? updatedAt,
+          Value<int?> deletedAt = const Value.absent(),
+          Value<String?> deleteBatchId = const Value.absent()}) =>
+      FolderRow(
+        id: id ?? this.id,
+        subjectId: subjectId ?? this.subjectId,
+        name: name ?? this.name,
+        colorHex: colorHex.present ? colorHex.value : this.colorHex,
+        iconKey: iconKey ?? this.iconKey,
+        sortOrder: sortOrder ?? this.sortOrder,
+        createdAt: createdAt ?? this.createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+        deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+        deleteBatchId:
+            deleteBatchId.present ? deleteBatchId.value : this.deleteBatchId,
+      );
+  FolderRow copyWithCompanion(FoldersTableCompanion data) {
+    return FolderRow(
+      id: data.id.present ? data.id.value : this.id,
+      subjectId: data.subjectId.present ? data.subjectId.value : this.subjectId,
+      name: data.name.present ? data.name.value : this.name,
+      colorHex: data.colorHex.present ? data.colorHex.value : this.colorHex,
+      iconKey: data.iconKey.present ? data.iconKey.value : this.iconKey,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      deleteBatchId: data.deleteBatchId.present
+          ? data.deleteBatchId.value
+          : this.deleteBatchId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FolderRow(')
+          ..write('id: $id, ')
+          ..write('subjectId: $subjectId, ')
+          ..write('name: $name, ')
+          ..write('colorHex: $colorHex, ')
+          ..write('iconKey: $iconKey, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('deleteBatchId: $deleteBatchId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, subjectId, name, colorHex, iconKey,
+      sortOrder, createdAt, updatedAt, deletedAt, deleteBatchId);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FolderRow &&
+          other.id == this.id &&
+          other.subjectId == this.subjectId &&
+          other.name == this.name &&
+          other.colorHex == this.colorHex &&
+          other.iconKey == this.iconKey &&
+          other.sortOrder == this.sortOrder &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.deleteBatchId == this.deleteBatchId);
+}
+
+class FoldersTableCompanion extends UpdateCompanion<FolderRow> {
+  final Value<String> id;
+  final Value<String> subjectId;
+  final Value<String> name;
+  final Value<String?> colorHex;
+  final Value<String> iconKey;
+  final Value<String> sortOrder;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String?> deleteBatchId;
+  final Value<int> rowid;
+  const FoldersTableCompanion({
+    this.id = const Value.absent(),
+    this.subjectId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.colorHex = const Value.absent(),
+    this.iconKey = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.deleteBatchId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FoldersTableCompanion.insert({
+    required String id,
+    required String subjectId,
+    required String name,
+    this.colorHex = const Value.absent(),
+    this.iconKey = const Value.absent(),
+    required String sortOrder,
+    required int createdAt,
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.deleteBatchId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        subjectId = Value(subjectId),
+        name = Value(name),
+        sortOrder = Value(sortOrder),
+        createdAt = Value(createdAt),
+        updatedAt = Value(updatedAt);
+  static Insertable<FolderRow> custom({
+    Expression<String>? id,
+    Expression<String>? subjectId,
+    Expression<String>? name,
+    Expression<String>? colorHex,
+    Expression<String>? iconKey,
+    Expression<String>? sortOrder,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? deleteBatchId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (subjectId != null) 'subject_id': subjectId,
+      if (name != null) 'name': name,
+      if (colorHex != null) 'color_hex': colorHex,
+      if (iconKey != null) 'icon_key': iconKey,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (deleteBatchId != null) 'delete_batch_id': deleteBatchId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FoldersTableCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? subjectId,
+      Value<String>? name,
+      Value<String?>? colorHex,
+      Value<String>? iconKey,
+      Value<String>? sortOrder,
+      Value<int>? createdAt,
+      Value<int>? updatedAt,
+      Value<int?>? deletedAt,
+      Value<String?>? deleteBatchId,
+      Value<int>? rowid}) {
+    return FoldersTableCompanion(
+      id: id ?? this.id,
+      subjectId: subjectId ?? this.subjectId,
+      name: name ?? this.name,
+      colorHex: colorHex ?? this.colorHex,
+      iconKey: iconKey ?? this.iconKey,
+      sortOrder: sortOrder ?? this.sortOrder,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      deleteBatchId: deleteBatchId ?? this.deleteBatchId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (subjectId.present) {
+      map['subject_id'] = Variable<String>(subjectId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (colorHex.present) {
+      map['color_hex'] = Variable<String>(colorHex.value);
+    }
+    if (iconKey.present) {
+      map['icon_key'] = Variable<String>(iconKey.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<String>(sortOrder.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (deleteBatchId.present) {
+      map['delete_batch_id'] = Variable<String>(deleteBatchId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FoldersTableCompanion(')
+          ..write('id: $id, ')
+          ..write('subjectId: $subjectId, ')
+          ..write('name: $name, ')
+          ..write('colorHex: $colorHex, ')
+          ..write('iconKey: $iconKey, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('deleteBatchId: $deleteBatchId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $NotesTableTable extends NotesTable
     with TableInfo<$NotesTableTable, NoteRow> {
   @override
@@ -535,6 +1046,12 @@ class $NotesTableTable extends NotesTable
   late final GeneratedColumn<String> subjectId = GeneratedColumn<String>(
       'subject_id', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _folderIdMeta =
+      const VerificationMeta('folderId');
+  @override
+  late final GeneratedColumn<String> folderId = GeneratedColumn<String>(
+      'folder_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _titleMeta = const VerificationMeta('title');
   @override
   late final GeneratedColumn<String> title = GeneratedColumn<String>(
@@ -608,6 +1125,7 @@ class $NotesTableTable extends NotesTable
   List<GeneratedColumn> get $columns => [
         id,
         subjectId,
+        folderId,
         title,
         previewText,
         hasDrawings,
@@ -638,6 +1156,10 @@ class $NotesTableTable extends NotesTable
           subjectId.isAcceptableOrUnknown(data['subject_id']!, _subjectIdMeta));
     } else if (isInserting) {
       context.missing(_subjectIdMeta);
+    }
+    if (data.containsKey('folder_id')) {
+      context.handle(_folderIdMeta,
+          folderId.isAcceptableOrUnknown(data['folder_id']!, _folderIdMeta));
     }
     if (data.containsKey('title')) {
       context.handle(
@@ -698,6 +1220,8 @@ class $NotesTableTable extends NotesTable
           .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
       subjectId: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}subject_id'])!,
+      folderId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}folder_id']),
       title: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}title'])!,
       previewText: attachedDatabase.typeMapping
@@ -728,6 +1252,7 @@ class $NotesTableTable extends NotesTable
 class NoteRow extends DataClass implements Insertable<NoteRow> {
   final String id;
   final String subjectId;
+  final String? folderId;
   final String title;
   final String previewText;
   final bool hasDrawings;
@@ -740,6 +1265,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
   const NoteRow(
       {required this.id,
       required this.subjectId,
+      this.folderId,
       required this.title,
       required this.previewText,
       required this.hasDrawings,
@@ -754,6 +1280,9 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['subject_id'] = Variable<String>(subjectId);
+    if (!nullToAbsent || folderId != null) {
+      map['folder_id'] = Variable<String>(folderId);
+    }
     map['title'] = Variable<String>(title);
     map['preview_text'] = Variable<String>(previewText);
     map['has_drawings'] = Variable<bool>(hasDrawings);
@@ -774,6 +1303,9 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
     return NotesTableCompanion(
       id: Value(id),
       subjectId: Value(subjectId),
+      folderId: folderId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(folderId),
       title: Value(title),
       previewText: Value(previewText),
       hasDrawings: Value(hasDrawings),
@@ -796,6 +1328,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
     return NoteRow(
       id: serializer.fromJson<String>(json['id']),
       subjectId: serializer.fromJson<String>(json['subjectId']),
+      folderId: serializer.fromJson<String?>(json['folderId']),
       title: serializer.fromJson<String>(json['title']),
       previewText: serializer.fromJson<String>(json['previewText']),
       hasDrawings: serializer.fromJson<bool>(json['hasDrawings']),
@@ -813,6 +1346,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'subjectId': serializer.toJson<String>(subjectId),
+      'folderId': serializer.toJson<String?>(folderId),
       'title': serializer.toJson<String>(title),
       'previewText': serializer.toJson<String>(previewText),
       'hasDrawings': serializer.toJson<bool>(hasDrawings),
@@ -828,6 +1362,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
   NoteRow copyWith(
           {String? id,
           String? subjectId,
+          Value<String?> folderId = const Value.absent(),
           String? title,
           String? previewText,
           bool? hasDrawings,
@@ -840,6 +1375,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
       NoteRow(
         id: id ?? this.id,
         subjectId: subjectId ?? this.subjectId,
+        folderId: folderId.present ? folderId.value : this.folderId,
         title: title ?? this.title,
         previewText: previewText ?? this.previewText,
         hasDrawings: hasDrawings ?? this.hasDrawings,
@@ -855,6 +1391,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
     return NoteRow(
       id: data.id.present ? data.id.value : this.id,
       subjectId: data.subjectId.present ? data.subjectId.value : this.subjectId,
+      folderId: data.folderId.present ? data.folderId.value : this.folderId,
       title: data.title.present ? data.title.value : this.title,
       previewText:
           data.previewText.present ? data.previewText.value : this.previewText,
@@ -876,6 +1413,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
     return (StringBuffer('NoteRow(')
           ..write('id: $id, ')
           ..write('subjectId: $subjectId, ')
+          ..write('folderId: $folderId, ')
           ..write('title: $title, ')
           ..write('previewText: $previewText, ')
           ..write('hasDrawings: $hasDrawings, ')
@@ -893,6 +1431,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
   int get hashCode => Object.hash(
       id,
       subjectId,
+      folderId,
       title,
       previewText,
       hasDrawings,
@@ -908,6 +1447,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
       (other is NoteRow &&
           other.id == this.id &&
           other.subjectId == this.subjectId &&
+          other.folderId == this.folderId &&
           other.title == this.title &&
           other.previewText == this.previewText &&
           other.hasDrawings == this.hasDrawings &&
@@ -922,6 +1462,7 @@ class NoteRow extends DataClass implements Insertable<NoteRow> {
 class NotesTableCompanion extends UpdateCompanion<NoteRow> {
   final Value<String> id;
   final Value<String> subjectId;
+  final Value<String?> folderId;
   final Value<String> title;
   final Value<String> previewText;
   final Value<bool> hasDrawings;
@@ -935,6 +1476,7 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
   const NotesTableCompanion({
     this.id = const Value.absent(),
     this.subjectId = const Value.absent(),
+    this.folderId = const Value.absent(),
     this.title = const Value.absent(),
     this.previewText = const Value.absent(),
     this.hasDrawings = const Value.absent(),
@@ -949,6 +1491,7 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
   NotesTableCompanion.insert({
     required String id,
     required String subjectId,
+    this.folderId = const Value.absent(),
     this.title = const Value.absent(),
     this.previewText = const Value.absent(),
     this.hasDrawings = const Value.absent(),
@@ -966,6 +1509,7 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
   static Insertable<NoteRow> custom({
     Expression<String>? id,
     Expression<String>? subjectId,
+    Expression<String>? folderId,
     Expression<String>? title,
     Expression<String>? previewText,
     Expression<bool>? hasDrawings,
@@ -980,6 +1524,7 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (subjectId != null) 'subject_id': subjectId,
+      if (folderId != null) 'folder_id': folderId,
       if (title != null) 'title': title,
       if (previewText != null) 'preview_text': previewText,
       if (hasDrawings != null) 'has_drawings': hasDrawings,
@@ -996,6 +1541,7 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
   NotesTableCompanion copyWith(
       {Value<String>? id,
       Value<String>? subjectId,
+      Value<String?>? folderId,
       Value<String>? title,
       Value<String>? previewText,
       Value<bool>? hasDrawings,
@@ -1009,6 +1555,7 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
     return NotesTableCompanion(
       id: id ?? this.id,
       subjectId: subjectId ?? this.subjectId,
+      folderId: folderId ?? this.folderId,
       title: title ?? this.title,
       previewText: previewText ?? this.previewText,
       hasDrawings: hasDrawings ?? this.hasDrawings,
@@ -1030,6 +1577,9 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
     }
     if (subjectId.present) {
       map['subject_id'] = Variable<String>(subjectId.value);
+    }
+    if (folderId.present) {
+      map['folder_id'] = Variable<String>(folderId.value);
     }
     if (title.present) {
       map['title'] = Variable<String>(title.value);
@@ -1069,6 +1619,7 @@ class NotesTableCompanion extends UpdateCompanion<NoteRow> {
     return (StringBuffer('NotesTableCompanion(')
           ..write('id: $id, ')
           ..write('subjectId: $subjectId, ')
+          ..write('folderId: $folderId, ')
           ..write('title: $title, ')
           ..write('previewText: $previewText, ')
           ..write('hasDrawings: $hasDrawings, ')
@@ -4660,6 +5211,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $SubjectsTableTable subjectsTable = $SubjectsTableTable(this);
+  late final $FoldersTableTable foldersTable = $FoldersTableTable(this);
   late final $NotesTableTable notesTable = $NotesTableTable(this);
   late final $TagsTableTable tagsTable = $TagsTableTable(this);
   late final $NoteTagsTableTable noteTagsTable = $NoteTagsTableTable(this);
@@ -4687,6 +5239,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
         subjectsTable,
+        foldersTable,
         notesTable,
         tagsTable,
         noteTagsTable,
@@ -4949,9 +5502,253 @@ typedef $$SubjectsTableTableProcessedTableManager = ProcessedTableManager<
     ),
     SubjectRow,
     PrefetchHooks Function()>;
+typedef $$FoldersTableTableCreateCompanionBuilder = FoldersTableCompanion
+    Function({
+  required String id,
+  required String subjectId,
+  required String name,
+  Value<String?> colorHex,
+  Value<String> iconKey,
+  required String sortOrder,
+  required int createdAt,
+  required int updatedAt,
+  Value<int?> deletedAt,
+  Value<String?> deleteBatchId,
+  Value<int> rowid,
+});
+typedef $$FoldersTableTableUpdateCompanionBuilder = FoldersTableCompanion
+    Function({
+  Value<String> id,
+  Value<String> subjectId,
+  Value<String> name,
+  Value<String?> colorHex,
+  Value<String> iconKey,
+  Value<String> sortOrder,
+  Value<int> createdAt,
+  Value<int> updatedAt,
+  Value<int?> deletedAt,
+  Value<String?> deleteBatchId,
+  Value<int> rowid,
+});
+
+class $$FoldersTableTableFilterComposer
+    extends Composer<_$AppDatabase, $FoldersTableTable> {
+  $$FoldersTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get subjectId => $composableBuilder(
+      column: $table.subjectId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get name => $composableBuilder(
+      column: $table.name, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get colorHex => $composableBuilder(
+      column: $table.colorHex, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get iconKey => $composableBuilder(
+      column: $table.iconKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get sortOrder => $composableBuilder(
+      column: $table.sortOrder, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+      column: $table.deletedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get deleteBatchId => $composableBuilder(
+      column: $table.deleteBatchId, builder: (column) => ColumnFilters(column));
+}
+
+class $$FoldersTableTableOrderingComposer
+    extends Composer<_$AppDatabase, $FoldersTableTable> {
+  $$FoldersTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get subjectId => $composableBuilder(
+      column: $table.subjectId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get name => $composableBuilder(
+      column: $table.name, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get colorHex => $composableBuilder(
+      column: $table.colorHex, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get iconKey => $composableBuilder(
+      column: $table.iconKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get sortOrder => $composableBuilder(
+      column: $table.sortOrder, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+      column: $table.deletedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get deleteBatchId => $composableBuilder(
+      column: $table.deleteBatchId,
+      builder: (column) => ColumnOrderings(column));
+}
+
+class $$FoldersTableTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FoldersTableTable> {
+  $$FoldersTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get subjectId =>
+      $composableBuilder(column: $table.subjectId, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get colorHex =>
+      $composableBuilder(column: $table.colorHex, builder: (column) => column);
+
+  GeneratedColumn<String> get iconKey =>
+      $composableBuilder(column: $table.iconKey, builder: (column) => column);
+
+  GeneratedColumn<String> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get deleteBatchId => $composableBuilder(
+      column: $table.deleteBatchId, builder: (column) => column);
+}
+
+class $$FoldersTableTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $FoldersTableTable,
+    FolderRow,
+    $$FoldersTableTableFilterComposer,
+    $$FoldersTableTableOrderingComposer,
+    $$FoldersTableTableAnnotationComposer,
+    $$FoldersTableTableCreateCompanionBuilder,
+    $$FoldersTableTableUpdateCompanionBuilder,
+    (FolderRow, BaseReferences<_$AppDatabase, $FoldersTableTable, FolderRow>),
+    FolderRow,
+    PrefetchHooks Function()> {
+  $$FoldersTableTableTableManager(_$AppDatabase db, $FoldersTableTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FoldersTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FoldersTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FoldersTableTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> subjectId = const Value.absent(),
+            Value<String> name = const Value.absent(),
+            Value<String?> colorHex = const Value.absent(),
+            Value<String> iconKey = const Value.absent(),
+            Value<String> sortOrder = const Value.absent(),
+            Value<int> createdAt = const Value.absent(),
+            Value<int> updatedAt = const Value.absent(),
+            Value<int?> deletedAt = const Value.absent(),
+            Value<String?> deleteBatchId = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FoldersTableCompanion(
+            id: id,
+            subjectId: subjectId,
+            name: name,
+            colorHex: colorHex,
+            iconKey: iconKey,
+            sortOrder: sortOrder,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            deletedAt: deletedAt,
+            deleteBatchId: deleteBatchId,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String subjectId,
+            required String name,
+            Value<String?> colorHex = const Value.absent(),
+            Value<String> iconKey = const Value.absent(),
+            required String sortOrder,
+            required int createdAt,
+            required int updatedAt,
+            Value<int?> deletedAt = const Value.absent(),
+            Value<String?> deleteBatchId = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FoldersTableCompanion.insert(
+            id: id,
+            subjectId: subjectId,
+            name: name,
+            colorHex: colorHex,
+            iconKey: iconKey,
+            sortOrder: sortOrder,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            deletedAt: deletedAt,
+            deleteBatchId: deleteBatchId,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$FoldersTableTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $FoldersTableTable,
+    FolderRow,
+    $$FoldersTableTableFilterComposer,
+    $$FoldersTableTableOrderingComposer,
+    $$FoldersTableTableAnnotationComposer,
+    $$FoldersTableTableCreateCompanionBuilder,
+    $$FoldersTableTableUpdateCompanionBuilder,
+    (FolderRow, BaseReferences<_$AppDatabase, $FoldersTableTable, FolderRow>),
+    FolderRow,
+    PrefetchHooks Function()>;
 typedef $$NotesTableTableCreateCompanionBuilder = NotesTableCompanion Function({
   required String id,
   required String subjectId,
+  Value<String?> folderId,
   Value<String> title,
   Value<String> previewText,
   Value<bool> hasDrawings,
@@ -4966,6 +5763,7 @@ typedef $$NotesTableTableCreateCompanionBuilder = NotesTableCompanion Function({
 typedef $$NotesTableTableUpdateCompanionBuilder = NotesTableCompanion Function({
   Value<String> id,
   Value<String> subjectId,
+  Value<String?> folderId,
   Value<String> title,
   Value<String> previewText,
   Value<bool> hasDrawings,
@@ -4992,6 +5790,9 @@ class $$NotesTableTableFilterComposer
 
   ColumnFilters<String> get subjectId => $composableBuilder(
       column: $table.subjectId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get folderId => $composableBuilder(
+      column: $table.folderId, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get title => $composableBuilder(
       column: $table.title, builder: (column) => ColumnFilters(column));
@@ -5036,6 +5837,9 @@ class $$NotesTableTableOrderingComposer
   ColumnOrderings<String> get subjectId => $composableBuilder(
       column: $table.subjectId, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get folderId => $composableBuilder(
+      column: $table.folderId, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get title => $composableBuilder(
       column: $table.title, builder: (column) => ColumnOrderings(column));
 
@@ -5079,6 +5883,9 @@ class $$NotesTableTableAnnotationComposer
 
   GeneratedColumn<String> get subjectId =>
       $composableBuilder(column: $table.subjectId, builder: (column) => column);
+
+  GeneratedColumn<String> get folderId =>
+      $composableBuilder(column: $table.folderId, builder: (column) => column);
 
   GeneratedColumn<String> get title =>
       $composableBuilder(column: $table.title, builder: (column) => column);
@@ -5133,6 +5940,7 @@ class $$NotesTableTableTableManager extends RootTableManager<
           updateCompanionCallback: ({
             Value<String> id = const Value.absent(),
             Value<String> subjectId = const Value.absent(),
+            Value<String?> folderId = const Value.absent(),
             Value<String> title = const Value.absent(),
             Value<String> previewText = const Value.absent(),
             Value<bool> hasDrawings = const Value.absent(),
@@ -5147,6 +5955,7 @@ class $$NotesTableTableTableManager extends RootTableManager<
               NotesTableCompanion(
             id: id,
             subjectId: subjectId,
+            folderId: folderId,
             title: title,
             previewText: previewText,
             hasDrawings: hasDrawings,
@@ -5161,6 +5970,7 @@ class $$NotesTableTableTableManager extends RootTableManager<
           createCompanionCallback: ({
             required String id,
             required String subjectId,
+            Value<String?> folderId = const Value.absent(),
             Value<String> title = const Value.absent(),
             Value<String> previewText = const Value.absent(),
             Value<bool> hasDrawings = const Value.absent(),
@@ -5175,6 +5985,7 @@ class $$NotesTableTableTableManager extends RootTableManager<
               NotesTableCompanion.insert(
             id: id,
             subjectId: subjectId,
+            folderId: folderId,
             title: title,
             previewText: previewText,
             hasDrawings: hasDrawings,
@@ -7053,6 +7864,8 @@ class $AppDatabaseManager {
   $AppDatabaseManager(this._db);
   $$SubjectsTableTableTableManager get subjectsTable =>
       $$SubjectsTableTableTableManager(_db, _db.subjectsTable);
+  $$FoldersTableTableTableManager get foldersTable =>
+      $$FoldersTableTableTableManager(_db, _db.foldersTable);
   $$NotesTableTableTableManager get notesTable =>
       $$NotesTableTableTableManager(_db, _db.notesTable);
   $$TagsTableTableTableManager get tagsTable =>

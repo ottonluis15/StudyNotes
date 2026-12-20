@@ -51,8 +51,11 @@ class LocalBackup {
   static const _digestLength = 32;
   static const _maxRecord = 64 * 1024 * 1024;
 
+  static const Set<String> _optionalTables = {'folders'};
+
   List<TableInfo> get _tables => [
         db.subjectsTable,
+        db.foldersTable,
         db.tagsTable,
         db.mediaAssetsTable,
         db.notesTable,
@@ -111,6 +114,10 @@ class LocalBackup {
       for (final table in _tables) {
         final (columns, missingNullable, rowCount) =
             await _readTableHeader(input, table);
+        if (rowCount == -1) {
+          counts[table.actualTableName] = 0;
+          continue;
+        }
         counts[table.actualTableName] = rowCount;
         for (var i = 0; i < rowCount; i++) {
           final values = await _readRecord(input);
@@ -297,8 +304,16 @@ class LocalBackup {
     RandomAccessFile input,
     TableInfo table,
   ) async {
-    final header = await _readRecord(input);
     final name = table.actualTableName;
+    final isOptional = _optionalTables.contains(name);
+    final startPos = isOptional ? await input.position() : 0;
+    final header = await _readRecord(input);
+    if (isOptional &&
+        header.length == 3 &&
+        header[0] != name) {
+      await input.setPosition(startPos);
+      return (const <String>[], const <String>[], -1);
+    }
     if (header.length != 3 ||
         header[0] != name ||
         header[1] is! int ||
@@ -332,6 +347,7 @@ class LocalBackup {
   ) async {
     final (columns, missingNullable, rowCount) =
         await _readTableHeader(input, table);
+    if (rowCount == -1) return;
     final name = table.actualTableName;
     final marks = List.filled(columns.length, '?').join(',');
     final insert = 'INSERT INTO $name (${columns.join(',')}) VALUES ($marks)';

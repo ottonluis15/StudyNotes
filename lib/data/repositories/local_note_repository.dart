@@ -1,3 +1,4 @@
+import '../../features/notes/domain/folder_entity.dart';
 import '../../features/notes/domain/note_entity.dart';
 import '../../features/notes/domain/note_repository.dart';
 import '../local/daos/note_dao.dart';
@@ -37,9 +38,45 @@ class LocalNoteRepository implements NoteRepository {
   @override
   Future<String> createNote({
     required String subjectId,
+    String? folderId,
     String title = 'Sem título',
   }) =>
-      _dao.createNote(subjectId: subjectId, title: title);
+      _dao.createNote(subjectId: subjectId, folderId: folderId, title: title);
+
+  @override
+  Stream<List<FolderEntity>> watchFolders(String subjectId) =>
+      _dao.watchFolders(subjectId);
+
+  @override
+  Future<String> createFolder({
+    required String subjectId,
+    required String name,
+    String? colorHex,
+  }) =>
+      _dao.createFolder(
+        subjectId: subjectId,
+        name: name,
+        colorHex: colorHex,
+      );
+
+  @override
+  Future<void> updateFolder({
+    required String folderId,
+    required String name,
+    String? colorHex,
+  }) =>
+      _dao.updateFolder(folderId: folderId, name: name, colorHex: colorHex);
+
+  @override
+  Future<void> moveNoteToFolder({
+    required String noteId,
+    required String? folderId,
+  }) =>
+      _dao.moveNoteToFolder(noteId: noteId, folderId: folderId);
+
+  @override
+  Future<void> deleteFolder(String folderId, {required bool deleteNotes}) =>
+      _dao.deleteFolder(folderId, deleteNotes: deleteNotes);
 
   @override
   Future<void> renameNote(String noteId, String title) =>

@@ -14,6 +14,7 @@ part 'database.g.dart';
 @DriftDatabase(
   tables: [
     SubjectsTable,
+    FoldersTable,
     NotesTable,
     TagsTable,
     NoteTagsTable,
@@ -37,7 +38,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'study_notes_db'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -50,6 +51,11 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(subjectsTable, subjectsTable.deleteBatchId);
         await m.addColumn(notesTable, notesTable.deleteBatchId);
         await _createTrashIndexes();
+      }
+      if (from < 3) {
+        await m.createTable(foldersTable);
+        await m.addColumn(notesTable, notesTable.folderId);
+        await _createFolderIndexes();
       }
     },
     beforeOpen: (details) async {
@@ -99,6 +105,7 @@ class AppDatabase extends _$AppDatabase {
     ''');
 
     await _createTrashIndexes();
+    await _createFolderIndexes();
 
     // Índice FTS5 com remoção de acentos para busca global instantânea em português.
     await customStatement('''
@@ -123,6 +130,19 @@ class AppDatabase extends _$AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_notes_deleted
       ON notes(deleted_at DESC)
       WHERE deleted_at IS NOT NULL
+    ''');
+  }
+
+  Future<void> _createFolderIndexes() async {
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_folders_subject_active
+      ON folders(subject_id, sort_order)
+      WHERE deleted_at IS NULL
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_notes_folder_active
+      ON notes(folder_id)
+      WHERE deleted_at IS NULL
     ''');
   }
 
