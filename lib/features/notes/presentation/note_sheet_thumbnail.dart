@@ -223,6 +223,7 @@ class NoteSheetThumbnail extends ConsumerWidget {
                                 drw.strokes,
                                 paper: drw.paper,
                                 backgroundColorArgb: drw.backgroundColorArgb,
+                                textBoxes: drw.textBoxes,
                               ),
                             ),
                           ),

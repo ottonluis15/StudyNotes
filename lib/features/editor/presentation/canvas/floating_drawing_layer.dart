@@ -111,6 +111,7 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
     var latestStrokes = item.strokes;
     var latestPaper = item.paper;
     var latestBgColor = item.backgroundColorArgb;
+    var latestTextBoxes = item.textBoxes;
     try {
       FocusManager.instance.primaryFocus?.unfocus();
       await showDialog<void>(
@@ -120,6 +121,7 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
           initial: latestStrokes,
           initialPaper: latestPaper,
           initialBackgroundColorArgb: latestBgColor,
+          initialTextBoxes: latestTextBoxes,
           initialDrawWithFinger: widget.isCompact,
           onChanged: (next) {
             latestStrokes = List.unmodifiable(next);
@@ -130,6 +132,7 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
                 strokes: latestStrokes,
                 paper: latestPaper,
                 backgroundColorArgb: latestBgColor,
+                textBoxes: latestTextBoxes,
               ),
             );
           },
@@ -142,6 +145,7 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
                 strokes: latestStrokes,
                 paper: latestPaper,
                 backgroundColorArgb: latestBgColor,
+                textBoxes: latestTextBoxes,
               ),
             );
           },
@@ -154,6 +158,20 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
                 strokes: latestStrokes,
                 paper: latestPaper,
                 backgroundColorArgb: latestBgColor,
+                textBoxes: latestTextBoxes,
+              ),
+            );
+          },
+          onTextBoxesChanged: (next) {
+            latestTextBoxes = List.unmodifiable(next);
+            final current =
+                widget.items.where((i) => i.id == item.id).firstOrNull ?? item;
+            _commitItem(
+              current.copyWith(
+                strokes: latestStrokes,
+                paper: latestPaper,
+                backgroundColorArgb: latestBgColor,
+                textBoxes: latestTextBoxes,
               ),
             );
           },
@@ -444,7 +462,9 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
                                   vertical: 3,
                                 ),
                                 child: Text(
-                                  item.strokes.isEmpty ? 'Desenhar' : 'Editar',
+                                  item.strokes.isEmpty && item.textBoxes.isEmpty
+                                      ? 'Desenhar'
+                                      : 'Editar',
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: scheme.primary,
                                     fontWeight: FontWeight.w700,
@@ -526,6 +546,7 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
                                 item.strokes,
                                 paper: item.paper,
                                 backgroundColorArgb: item.backgroundColorArgb,
+                                textBoxes: item.textBoxes,
                               ),
                             ),
                           ),

@@ -304,13 +304,17 @@ abstract final class DocumentMapper {
       // 2b. Caixas de desenho livres sobre a Folha 1 (traços gravados em `drawing_strokes`)
       for (var i = 0; i < canvas.floatingDrawings.length; i++) {
         final drw = canvas.floatingDrawings[i];
+        final boxText = drw.textBoxes
+            .map((t) => t.text.trim())
+            .where((s) => s.isNotEmpty)
+            .join('\n');
         blocks.add(
           NoteBlockWriteModel(
             id: drw.id,
             type: canvasDrawingBlockType,
             orderKey: '~01_drw_${i.toString().padLeft(4, '0')}',
             contentJson: jsonEncode({...drw.toJson(), 'pageIndex': 0}),
-            plainText: '',
+            plainText: boxText,
             strokes: [for (final s in drw.strokes) s.attributes],
           ),
         );
@@ -376,6 +380,10 @@ abstract final class DocumentMapper {
         }
         for (var i = 0; i < sheet.floatingDrawings.length; i++) {
           final drw = sheet.floatingDrawings[i];
+          final boxText = drw.textBoxes
+              .map((t) => t.text.trim())
+              .where((s) => s.isNotEmpty)
+              .join('\n');
           blocks.add(
             NoteBlockWriteModel(
               id: drw.id,
@@ -383,7 +391,7 @@ abstract final class DocumentMapper {
               orderKey:
                   '~10_s${pageKey}_01_drw_${i.toString().padLeft(4, '0')}',
               contentJson: jsonEncode({...drw.toJson(), 'pageIndex': pageIndex}),
-              plainText: '',
+              plainText: boxText,
               strokes: [for (final s in drw.strokes) s.attributes],
             ),
           );
@@ -487,6 +495,13 @@ abstract final class DocumentMapper {
   }
 
   static String _extractPlainText(Node node) {
+    if (node.type == drawingNodeType) {
+      final boxes = DrawingTextBox.listFromJson(node.attributes['textBoxes']);
+      return boxes
+          .map((t) => t.text.trim())
+          .where((s) => s.isNotEmpty)
+          .join('\n');
+    }
     if (node.type == 'study_image') {
       final name = (node.attributes['name'] as String? ?? 'Imagem').trim();
       final caption = (node.attributes['caption'] as String? ?? '').trim();

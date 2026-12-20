@@ -903,6 +903,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     DrawingPaperStyle paper = DrawingPaperStyle.blank,
     int backgroundColorArgb = 0xFFFFFFFF,
     List<InkStroke> strokes = const [],
+    List<DrawingTextBox> textBoxes = const [],
   }) {
     final currentDrawings = _activeFloatingDrawings;
     final cascade = (currentDrawings.length % 5) * 24.0;
@@ -921,6 +922,7 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       paper: paper,
       backgroundColorArgb: backgroundColorArgb,
       strokes: List.unmodifiable(strokes),
+      textBoxes: List.unmodifiable(textBoxes),
     );
     _onFloatingDrawingsChanged([...currentDrawings, item]);
     setState(() {
@@ -948,10 +950,12 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     final paper = DrawingPaperStyle.fromKey(node.attributes['paper']);
     final bgColor =
         (node.attributes['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF;
+    final textBoxes = DrawingTextBox.listFromJson(node.attributes['textBoxes']);
     _insertFloatingDrawing(
       paper: paper,
       backgroundColorArgb: bgColor,
       strokes: strokes,
+      textBoxes: textBoxes,
     );
     final editor = _editorState;
     if (editor == null || editor.isDisposed) return;
@@ -976,7 +980,13 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
               .floatingImagesAt(i)
               .map((img) => img.caption.isEmpty ? img.name : '${img.name} ${img.caption}')
               .join(' ');
-          final combined = [docText, captions]
+          final drawingTexts = _canvasState
+              .floatingDrawingsAt(i)
+              .expand((drw) => drw.textBoxes)
+              .map((box) => box.text.trim())
+              .where((s) => s.isNotEmpty)
+              .join(' ');
+          final combined = [docText, captions, drawingTexts]
               .where((s) => s.trim().isNotEmpty)
               .join('\n');
           return _PageSearchEntry(

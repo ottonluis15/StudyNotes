@@ -174,10 +174,12 @@ class ExportNote {
         final paper = DrawingPaperStyle.fromKey(b.attributes['paper']);
         final bgColor =
             (b.attributes['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF;
+        final textBoxes = DrawingTextBox.listFromJson(b.attributes['textBoxes']);
         InkPagePainter(
           strokes,
           paper: paper,
           backgroundColorArgb: bgColor,
+          textBoxes: textBoxes,
         ).paint(ui.Canvas(recorder), inkPage);
         final picture = recorder.endRecording();
         try {

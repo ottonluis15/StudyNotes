@@ -12,6 +12,7 @@ import '../../domain/note_page_config.dart';
 import '../canvas/ink_floating_toolbar.dart';
 import '../canvas/page_ink_layer.dart';
 import 'drawing_background_picker.dart';
+import 'drawing_text_box_layer.dart';
 
 /// Tela cheia de desenho unificada com o mesmo motor completo do modo
 /// "Desenhar sobre a folha" (pincéis, tinteiro, lápis, marca-texto, balde
@@ -26,6 +27,8 @@ class DrawingPad extends StatefulWidget {
     this.onPaperChanged,
     this.initialBackgroundColorArgb = 0xFFFFFFFF,
     this.onBackgroundColorChanged,
+    this.initialTextBoxes = const [],
+    this.onTextBoxesChanged,
     this.initialDrawWithFinger = false,
   });
 
@@ -35,6 +38,8 @@ class DrawingPad extends StatefulWidget {
   final ValueChanged<DrawingPaperStyle>? onPaperChanged;
   final int initialBackgroundColorArgb;
   final ValueChanged<int>? onBackgroundColorChanged;
+  final List<DrawingTextBox> initialTextBoxes;
+  final ValueChanged<List<DrawingTextBox>>? onTextBoxesChanged;
   final bool initialDrawWithFinger;
 
   @override
@@ -48,6 +53,10 @@ class _DrawingPadState extends State<DrawingPad> {
   late final PageInkController _controller;
   late DrawingPaperStyle _paper = widget.initialPaper;
   late int _backgroundColorArgb = widget.initialBackgroundColorArgb;
+  late List<DrawingTextBox> _textBoxes =
+      List.unmodifiable(widget.initialTextBoxes);
+  String? _selectedTextBoxId;
+  bool _textDialogOpen = false;
 
   final TransformationController _viewCtrl = TransformationController();
   double _zoomScale = 1.0;
@@ -155,13 +164,87 @@ class _DrawingPadState extends State<DrawingPad> {
     );
   }
 
+  void _commitTextBoxes(List<DrawingTextBox> next) {
+    final frozen = List<DrawingTextBox>.unmodifiable(next);
+    if (mounted) {
+      setState(() => _textBoxes = frozen);
+    } else {
+      _textBoxes = frozen;
+    }
+    widget.onTextBoxesChanged?.call(frozen);
+  }
+
+  Future<void> _addTextBox() async {
+    if (_textDialogOpen) return;
+    _textDialogOpen = true;
+    try {
+      final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
+      final cascade = (_textBoxes.length % 6) * 28.0;
+      final draft = DrawingTextBox(
+        id: InkStroke.uuid.v4(),
+        text: '',
+        x: (120.0 + cascade).clamp(0.0, inkPage.width - 280.0).toDouble(),
+        y: (120.0 + cascade).clamp(0.0, inkPage.height - 120.0).toDouble(),
+        colorArgb: isDarkBg ? 0xFFFFFFFF : 0xFF1D2535,
+      );
+      final saved = await showDrawingTextBoxEditor(
+        context,
+        initial: draft,
+        isDarkCanvas: isDarkBg,
+      );
+      if (!mounted || saved == null) return;
+      _commitTextBoxes([..._textBoxes, saved]);
+      setState(() => _selectedTextBoxId = saved.id);
+    } finally {
+      _textDialogOpen = false;
+    }
+  }
+
+  Future<void> _editTextBox(DrawingTextBox box) async {
+    if (_textDialogOpen) return;
+    _textDialogOpen = true;
+    try {
+      final isDarkBg = Color(_backgroundColorArgb).computeLuminance() < 0.42;
+      final saved = await showDrawingTextBoxEditor(
+        context,
+        initial: box,
+        isDarkCanvas: isDarkBg,
+      );
+      if (!mounted || saved == null) return;
+      _commitTextBoxes([
+        for (final item in _textBoxes)
+          if (item.id == saved.id) saved else item,
+      ]);
+      setState(() => _selectedTextBoxId = saved.id);
+    } finally {
+      _textDialogOpen = false;
+    }
+  }
+
+  void _duplicateTextBox(DrawingTextBox box) {
+    final copy = box.copyWith(
+      id: InkStroke.uuid.v4(),
+      x: (box.x + 28.0).clamp(0.0, inkPage.width - 40.0).toDouble(),
+      y: (box.y + 28.0).clamp(0.0, inkPage.height - 24.0).toDouble(),
+    );
+    _commitTextBoxes([..._textBoxes, copy]);
+    setState(() => _selectedTextBoxId = copy.id);
+  }
+
+  void _deleteTextBox(String id) {
+    if (_selectedTextBoxId == id) {
+      _selectedTextBoxId = null;
+    }
+    _commitTextBoxes(_textBoxes.where((b) => b.id != id).toList());
+  }
+
   Future<void> _confirmClear() async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Limpar desenhos?'),
         content: const Text(
-          'Remove todos os traços deste desenho (você ainda poderá desfazer).',
+          'Remove todos os traços e caixas de texto deste desenho (você ainda poderá desfazer os traços).',
         ),
         actions: [
           TextButton(
@@ -175,7 +258,13 @@ class _DrawingPadState extends State<DrawingPad> {
         ],
       ),
     );
-    if (ok == true) _controller.clearAll();
+    if (ok == true) {
+      _controller.clearAll();
+      if (_textBoxes.isNotEmpty) {
+        _selectedTextBoxId = null;
+        _commitTextBoxes(const []);
+      }
+    }
   }
 
   void _trackPointerDown(PointerDownEvent e) {
@@ -224,10 +313,27 @@ class _DrawingPadState extends State<DrawingPad> {
           meta: true,
           shift: true,
         ): _controller.redo,
-        const SingleActivator(LogicalKeyboardKey.keyD, control: true): () =>
-            _controller.duplicateSelection(inkPage),
-        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () =>
-            _controller.duplicateSelection(inkPage),
+        const SingleActivator(LogicalKeyboardKey.keyD, control: true): () {
+          final sel = _selectedTextBoxId;
+          if (sel != null) {
+            final box = _textBoxes.where((b) => b.id == sel).firstOrNull;
+            if (box != null) _duplicateTextBox(box);
+          } else {
+            _controller.duplicateSelection(inkPage);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () {
+          final sel = _selectedTextBoxId;
+          if (sel != null) {
+            final box = _textBoxes.where((b) => b.id == sel).firstOrNull;
+            if (box != null) _duplicateTextBox(box);
+          } else {
+            _controller.duplicateSelection(inkPage);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyX): () {
+          if (!_textDialogOpen) unawaited(_addTextBox());
+        },
         const SingleActivator(LogicalKeyboardKey.keyP): () =>
             _controller.setTool(PageInkTool.pen),
         const SingleActivator(LogicalKeyboardKey.keyT): () =>
@@ -252,10 +358,22 @@ class _DrawingPadState extends State<DrawingPad> {
             _controller.setWidth(_controller.width - 1.5),
         const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
             _controller.setWidth(_controller.width + 1.5),
-        const SingleActivator(LogicalKeyboardKey.delete):
-            _controller.deleteSelection,
-        const SingleActivator(LogicalKeyboardKey.backspace):
-            _controller.deleteSelection,
+        const SingleActivator(LogicalKeyboardKey.delete): () {
+          final sel = _selectedTextBoxId;
+          if (sel != null) {
+            _deleteTextBox(sel);
+          } else {
+            _controller.deleteSelection();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.backspace): () {
+          final sel = _selectedTextBoxId;
+          if (sel != null) {
+            _deleteTextBox(sel);
+          } else {
+            _controller.deleteSelection();
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
             _setPadZoom(_zoomScale * 1.25, _lastViewport),
         const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
@@ -263,7 +381,9 @@ class _DrawingPadState extends State<DrawingPad> {
         const SingleActivator(LogicalKeyboardKey.digit0, control: true):
             _resetPadZoom,
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_controller.selectedIds.isNotEmpty) {
+          if (_selectedTextBoxId != null) {
+            setState(() => _selectedTextBoxId = null);
+          } else if (_controller.selectedIds.isNotEmpty) {
             _controller.setSelectedIds(const {});
           } else {
             Navigator.of(context).pop();
@@ -318,13 +438,19 @@ class _DrawingPadState extends State<DrawingPad> {
                           const SizedBox(width: 4),
                         ],
                         IconButton(
+                          tooltip: 'Adicionar caixa de texto',
+                          onPressed: _addTextBox,
+                          icon: const Icon(LucideIcons.type, size: 19),
+                        ),
+                        IconButton(
                           tooltip: 'Papel e cor de fundo',
                           onPressed: _openBackgroundPicker,
                           icon: const Icon(LucideIcons.palette, size: 19),
                         ),
                         IconButton(
                           tooltip: 'Limpar folha',
-                          onPressed: _controller.strokes.isEmpty
+                          onPressed: _controller.strokes.isEmpty &&
+                                  _textBoxes.isEmpty
                               ? null
                               : _confirmClear,
                           icon: const Icon(Icons.layers_clear_outlined),
@@ -394,32 +520,63 @@ class _DrawingPadState extends State<DrawingPad> {
                                                     ),
                                                   ),
                                                 ),
-                                                PageInkLayer(
-                                                  listenerKey: const ValueKey(
-                                                    'drawing-input',
-                                                  ),
-                                                  controller: _controller,
-                                                  mode: CanvasEditorMode.draw,
-                                                  pageWidth: inkPage.width,
-                                                  pageHeight: inkPage.height,
-                                                  isDarkBackground: isDarkBg,
-                                                  preserveRulerTool: true,
-                                                  onQuickShapeMessage: (msg) {
-                                                    if (!mounted) return;
-                                                    ScaffoldMessenger.of(
-                                                      context,
-                                                    )
-                                                      ..hideCurrentSnackBar()
-                                                      ..showSnackBar(
-                                                        SnackBar(
-                                                          duration:
-                                                              const Duration(
-                                                            milliseconds: 1100,
-                                                          ),
-                                                          content: Text(msg),
-                                                        ),
+                                                Listener(
+                                                  behavior: HitTestBehavior
+                                                      .translucent,
+                                                  onPointerDown: (_) {
+                                                    if (_selectedTextBoxId !=
+                                                        null) {
+                                                      setState(
+                                                        () =>
+                                                            _selectedTextBoxId =
+                                                                null,
                                                       );
+                                                    }
                                                   },
+                                                  child: PageInkLayer(
+                                                    listenerKey: const ValueKey(
+                                                      'drawing-input',
+                                                    ),
+                                                    controller: _controller,
+                                                    mode: CanvasEditorMode.draw,
+                                                    pageWidth: inkPage.width,
+                                                    pageHeight: inkPage.height,
+                                                    isDarkBackground: isDarkBg,
+                                                    preserveRulerTool: true,
+                                                    onQuickShapeMessage: (msg) {
+                                                      if (!mounted) return;
+                                                      ScaffoldMessenger.of(
+                                                        context,
+                                                      )
+                                                        ..hideCurrentSnackBar()
+                                                        ..showSnackBar(
+                                                          SnackBar(
+                                                            duration:
+                                                                const Duration(
+                                                              milliseconds:
+                                                                  1100,
+                                                            ),
+                                                            content: Text(msg),
+                                                          ),
+                                                        );
+                                                    },
+                                                  ),
+                                                ),
+                                                DrawingTextBoxLayer(
+                                                  boxes: _textBoxes,
+                                                  selectedId:
+                                                      _selectedTextBoxId,
+                                                  onSelect: (id) => setState(
+                                                    () =>
+                                                        _selectedTextBoxId = id,
+                                                  ),
+                                                  onEdit: (box) => unawaited(
+                                                    _editTextBox(box),
+                                                  ),
+                                                  onChanged: _commitTextBoxes,
+                                                  onDuplicate:
+                                                      _duplicateTextBox,
+                                                  onDelete: _deleteTextBox,
                                                 ),
                                               ],
                                             ),
@@ -544,11 +701,13 @@ class InkPagePainter extends CustomPainter {
     this.strokes, {
     this.paper = DrawingPaperStyle.blank,
     this.backgroundColorArgb = 0xFFFFFFFF,
+    this.textBoxes = const [],
   });
 
   final List<InkStroke> strokes;
   final DrawingPaperStyle paper;
   final int backgroundColorArgb;
+  final List<DrawingTextBox> textBoxes;
 
   static void paintStroke(
     Canvas canvas,
@@ -560,6 +719,41 @@ class InkPagePainter extends CustomPainter {
       s,
       isDarkBackground: isDarkBackground,
     );
+  }
+
+  static void paintTextBox(Canvas canvas, DrawingTextBox box) {
+    final hasBg = box.backgroundArgb != null;
+    final padX = hasBg ? 10.0 : 0.0;
+    final padY = hasBg ? 6.0 : 0.0;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: box.text,
+        style: TextStyle(
+          fontSize: box.fontSize,
+          color: Color(box.colorArgb),
+          fontWeight: box.bold ? FontWeight.w700 : FontWeight.w400,
+          fontStyle: box.italic ? FontStyle.italic : FontStyle.normal,
+          height: 1.25,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: math.max(20.0, box.width - padX * 2));
+
+    if (hasBg) {
+      final rrect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(box.x, box.y, box.width, tp.height + padY * 2),
+        const Radius.circular(8),
+      );
+      canvas.drawRRect(rrect, Paint()..color = Color(box.backgroundArgb!));
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = const Color(0x24000000)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0,
+      );
+    }
+    tp.paint(canvas, Offset(box.x + padX, box.y + padY));
   }
 
   void _paintPaper(Canvas canvas, {required bool isDark}) {
@@ -614,11 +808,15 @@ class InkPagePainter extends CustomPainter {
     for (final s in strokes) {
       paintStroke(canvas, s, isDarkBackground: isDark);
     }
+    for (final box in textBoxes) {
+      paintTextBox(canvas, box);
+    }
   }
 
   @override
   bool shouldRepaint(InkPagePainter old) =>
       old.strokes != strokes ||
       old.paper != paper ||
-      old.backgroundColorArgb != backgroundColorArgb;
+      old.backgroundColorArgb != backgroundColorArgb ||
+      old.textBoxes != textBoxes;
 }

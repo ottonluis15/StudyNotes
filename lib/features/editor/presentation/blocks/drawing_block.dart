@@ -99,6 +99,9 @@ class _DrawingBlockState extends State<_DrawingBlock> {
   int get _bgColorArgb =>
       (widget.node.attributes['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF;
 
+  List<DrawingTextBox> get _textBoxes =>
+      DrawingTextBox.listFromJson(widget.node.attributes['textBoxes']);
+
   void _refresh() {
     final attrs = widget.node.attributes;
     final current = attrs['inkRevision'] as String?;
@@ -147,6 +150,17 @@ class _DrawingBlockState extends State<_DrawingBlock> {
     setState(() {});
   }
 
+  void _setTextBoxes(List<DrawingTextBox> next) {
+    final editor = widget.editor;
+    if (editor.isDisposed || !mounted) return;
+    final tx = editor.transaction
+      ..updateNode(widget.node, {
+        'textBoxes': DrawingTextBox.listToJson(next),
+      });
+    unawaited(editor.apply(tx, skipHistoryDebounce: true));
+    setState(() {});
+  }
+
   Future<void> _edit() async {
     _refresh();
     if (!widget.editor.isDisposed) {
@@ -160,10 +174,12 @@ class _DrawingBlockState extends State<_DrawingBlock> {
         initial: _strokes,
         initialPaper: _paper,
         initialBackgroundColorArgb: _bgColorArgb,
+        initialTextBoxes: _textBoxes,
         initialDrawWithFinger: isCompact,
         onChanged: _commitStrokes,
         onPaperChanged: _setPaper,
         onBackgroundColorChanged: _setBgColor,
+        onTextBoxesChanged: _setTextBoxes,
       ),
     );
   }
@@ -365,6 +381,7 @@ class _DrawingBlockState extends State<_DrawingBlock> {
                                 visibleStrokes,
                                 paper: _paper,
                                 backgroundColorArgb: _bgColorArgb,
+                                textBoxes: _textBoxes,
                               ),
                             ),
                           ),
@@ -429,7 +446,11 @@ class _DrawingBlockState extends State<_DrawingBlock> {
                     minimumSize: const Size(0, 28),
                   ),
                   onPressed: _edit,
-                  child: Text(_strokes.isEmpty ? 'Desenhar' : 'Editar'),
+                  child: Text(
+                    _strokes.isEmpty && _textBoxes.isEmpty
+                        ? 'Desenhar'
+                        : 'Editar',
+                  ),
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'Opções do desenho',

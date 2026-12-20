@@ -4,9 +4,15 @@ Todas as mudanças relevantes do **Study Notes (Caderno de Estudos)** são docum
 
 ---
 
-## [1.5.0] — 2026-12-20
+## [1.6.0] — 2026-12-20
 
 ### Adicionado
+- **Caixas de texto dentro do "Inserir desenho" (`DrawingPad`)**:
+  - Botão **Adicionar caixa de texto** no cabeçalho (Desktop e Android) e atalho `X` no Desktop para inserir quantas caixas de texto quiser sobre o desenho.
+  - Editor responsivo (*Dialog* no Desktop / *BottomSheet* no Android) com texto multilinha, tamanho da fonte (`12–72 px`), **Negrito**, **Itálico**, paleta de cores e **fundo da caixa** (Transparente, Claro, Creme ou Escuro).
+  - Manipulação direta na lousa: arrastar para qualquer posição, redimensionar largura pela alça lateral (`44×44` no mobile), duplo toque para editar e barrinha flutuante rápida (**Editar, A-, A+, Negrito, Duplicar, Excluir**), além de `Delete`/`Backspace`, `Ctrl/Cmd + D` e `Esc` no Desktop.
+  - Renderização unificada via `InkPagePainter.paintTextBox` nas caixas flutuantes da folha, no bloco legado, nas miniaturas e na exportação PDF/Markdown.
+  - Textos das caixas indexados no campo `plainText` para aparecerem na **busca global (FTS5)** e na **pesquisa de folha**.
 - **`DrawingPad` ("Inserir desenho") unificado com o modo Desenhar sobre a folha**:
   - Passa a usar `PageInkController`, `PageInkLayer` e `InkFloatingToolbar` com todas as **9 ferramentas**: Caneta esferográfica, Caneta tinteiro, Lápis, Marca-texto, Balde vetorial, Borracha de traço, Borracha de precisão, Selecionar/mover e Régua (com *snap* de 45° e ângulo).
   - Sliders contínuos de **espessura** (`1.5–28 px`) e **opacidade** (`12%–100%`), **Estabilizador de traço** (`Desligado`, `Suave`, `Forte`), **Formas inteligentes (`QuickShape`)**, paleta completa e atalhos de teclado no Desktop (`P/T/L/M/G/E/S/R`, `[`/`]`, `Ctrl+Z/Y/D`, `Delete`, `Esc`).
@@ -16,7 +22,7 @@ Todas as mudanças relevantes do **Study Notes (Caderno de Estudos)** são docum
   - Persistência retrocompatível em `FloatingDrawingItem` (`bgColor`) e suporte no bloco legado (`drawing`), com contraste automático das pautas/grade/pontos e propagação para caixas na nota, miniaturas e exportação PDF/Markdown.
 - **Mesa livre para desenhos (mesmo fora da folha)**:
   - `FloatingDrawingLayer` desacoplada do recorte (`Clip.antiAlias`) da folha em um palco expandido ao redor das folhas (`_deskMarginX`, `_deskMarginTop`, `_deskMarginBottom`), permitindo posicionar, clicar, arrastar, redimensionar e editar desenhos em qualquer lugar (incluindo coordenadas negativas à esquerda/acima e além da borda direita/inferior) nos modos *Individual*, *Uma embaixo da outra* e *Lado a lado*.
-- **Novos testes automatizados** (`test/v150_drawing_and_zoom_test.dart`): cobrem as ferramentas unificadas no Desktop e Mobile, mudança de cor de fundo por preset e HEX, persistência SQLite fora da folha, arraste para coordenadas negativas e zoom mínimo de **20%**.
+- **Novos testes automatizados** (`test/v150_drawing_and_zoom_test.dart` e `test/v160_drawing_textbox_test.dart`): cobrem as ferramentas unificadas no Desktop e Mobile, mudança de cor de fundo por preset e HEX, caixas de texto (criar/editar/formatar/mover/redimensionar/duplicar/excluir/FTS5/exportação), persistência SQLite fora da folha, arraste para coordenadas negativas e zoom mínimo de **20%**.
 
 ### Corrigido
 - **Limite mínimo de zoom corrigido para 20% (antes travava em 85%)**:

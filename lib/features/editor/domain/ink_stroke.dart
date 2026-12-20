@@ -424,3 +424,142 @@ class InkStroke {
         side(c, d, a) * side(c, d, b) < 0;
   }
 }
+
+/// Caixa de texto editável e posicionável dentro de um desenho (`1000 × 720`).
+class DrawingTextBox {
+  const DrawingTextBox({
+    required this.id,
+    required this.text,
+    required this.x,
+    required this.y,
+    this.width = 260.0,
+    this.fontSize = 24.0,
+    this.colorArgb = 0xFF1D2535,
+    this.bold = false,
+    this.italic = false,
+    this.backgroundArgb,
+  });
+
+  final String id;
+  final String text;
+  final double x;
+  final double y;
+  final double width;
+  final double fontSize;
+  final int colorArgb;
+  final bool bold;
+  final bool italic;
+  final int? backgroundArgb;
+
+  DrawingTextBox copyWith({
+    String? id,
+    String? text,
+    double? x,
+    double? y,
+    double? width,
+    double? fontSize,
+    int? colorArgb,
+    bool? bold,
+    bool? italic,
+    Object? backgroundArgb = _keepBackground,
+  }) {
+    return DrawingTextBox(
+      id: id ?? this.id,
+      text: text ?? this.text,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      fontSize: fontSize ?? this.fontSize,
+      colorArgb: colorArgb ?? this.colorArgb,
+      bold: bold ?? this.bold,
+      italic: italic ?? this.italic,
+      backgroundArgb: identical(backgroundArgb, _keepBackground)
+          ? this.backgroundArgb
+          : backgroundArgb as int?,
+    );
+  }
+
+  static const Object _keepBackground = Object();
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'text': text,
+        'x': x,
+        'y': y,
+        'w': width,
+        'fontSize': fontSize,
+        'color': colorArgb,
+        if (bold) 'bold': true,
+        if (italic) 'italic': true,
+        if (backgroundArgb != null) 'bg': backgroundArgb,
+      };
+
+  static DrawingTextBox? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = (raw['id'] as String? ?? '').trim();
+    final text = raw['text'] as String? ?? '';
+    if (id.isEmpty || text.trim().isEmpty) return null;
+    return DrawingTextBox(
+      id: id,
+      text: text,
+      x: ((raw['x'] as num?)?.toDouble() ?? 80.0)
+          .clamp(0.0, inkPage.width - 40.0)
+          .toDouble(),
+      y: ((raw['y'] as num?)?.toDouble() ?? 80.0)
+          .clamp(0.0, inkPage.height - 24.0)
+          .toDouble(),
+      width: ((raw['w'] as num?)?.toDouble() ?? 260.0)
+          .clamp(80.0, inkPage.width)
+          .toDouble(),
+      fontSize: ((raw['fontSize'] as num?)?.toDouble() ?? 24.0)
+          .clamp(12.0, 72.0)
+          .toDouble(),
+      colorArgb: (raw['color'] as num?)?.toInt() ?? 0xFF1D2535,
+      bold: raw['bold'] == true,
+      italic: raw['italic'] == true,
+      backgroundArgb: (raw['bg'] as num?)?.toInt(),
+    );
+  }
+
+  static List<DrawingTextBox> listFromJson(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <DrawingTextBox>[];
+    for (final entry in raw) {
+      final parsed = fromJson(entry);
+      if (parsed != null) out.add(parsed);
+    }
+    return List.unmodifiable(out);
+  }
+
+  static List<Map<String, dynamic>> listToJson(List<DrawingTextBox> list) =>
+      [for (final box in list) box.toJson()];
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DrawingTextBox &&
+          other.id == id &&
+          other.text == text &&
+          other.x == x &&
+          other.y == y &&
+          other.width == width &&
+          other.fontSize == fontSize &&
+          other.colorArgb == colorArgb &&
+          other.bold == bold &&
+          other.italic == italic &&
+          other.backgroundArgb == backgroundArgb;
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        text,
+        x,
+        y,
+        width,
+        fontSize,
+        colorArgb,
+        bold,
+        italic,
+        backgroundArgb,
+      );
+}

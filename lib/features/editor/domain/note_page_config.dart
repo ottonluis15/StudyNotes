@@ -333,6 +333,7 @@ class FloatingDrawingItem {
     this.paper = DrawingPaperStyle.blank,
     this.backgroundColorArgb = 0xFFFFFFFF,
     this.strokes = const [],
+    this.textBoxes = const [],
   });
 
   final String id;
@@ -345,6 +346,7 @@ class FloatingDrawingItem {
   final DrawingPaperStyle paper;
   final int backgroundColorArgb;
   final List<InkStroke> strokes;
+  final List<DrawingTextBox> textBoxes;
 
   Rect get rect => Rect.fromLTWH(x, y, width, height);
 
@@ -359,6 +361,7 @@ class FloatingDrawingItem {
     DrawingPaperStyle? paper,
     int? backgroundColorArgb,
     List<InkStroke>? strokes,
+    List<DrawingTextBox>? textBoxes,
   }) {
     return FloatingDrawingItem(
       id: id ?? this.id,
@@ -371,6 +374,7 @@ class FloatingDrawingItem {
       paper: paper ?? this.paper,
       backgroundColorArgb: backgroundColorArgb ?? this.backgroundColorArgb,
       strokes: strokes ?? this.strokes,
+      textBoxes: textBoxes ?? this.textBoxes,
     );
   }
 
@@ -383,6 +387,8 @@ class FloatingDrawingItem {
         'locked': locked,
         'paper': paper.key,
         'bgColor': backgroundColorArgb,
+        if (textBoxes.isNotEmpty)
+          'textBoxes': DrawingTextBox.listToJson(textBoxes),
       };
 
   static FloatingDrawingItem? fromBlock(String id, Map<String, dynamic> map) {
@@ -408,6 +414,7 @@ class FloatingDrawingItem {
       paper: DrawingPaperStyle.fromKey(map['paper']),
       backgroundColorArgb: (map['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
       strokes: List.unmodifiable(strokes),
+      textBoxes: DrawingTextBox.listFromJson(map['textBoxes']),
     );
   }
 }
