@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:appflowy_editor/appflowy_editor.dart' hide Path;
@@ -175,7 +176,8 @@ class _DrawingBlockState extends State<_DrawingBlock> {
         initialPaper: _paper,
         initialBackgroundColorArgb: _bgColorArgb,
         initialTextBoxes: _textBoxes,
-        initialDrawWithFinger: isCompact,
+        initialDrawWithFinger:
+            isCompact || Platform.isAndroid || Platform.isIOS,
         onChanged: _commitStrokes,
         onPaperChanged: _setPaper,
         onBackgroundColorChanged: _setBgColor,

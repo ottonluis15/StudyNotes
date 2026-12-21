@@ -427,5 +427,153 @@ void main() {
       expect(rFixed.angleDeg, closeTo(60.0, 0.01));
       expect(rFixed.end.dy, lessThan(origin.dy));
     });
+
+    testWidgets(
+      'Mobile (360×740): dedo largo (radiusMajor 30) desenha, recupera de ponteiro órfão e alterna régua sem overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        var strokes = <InkStroke>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DrawingPad(
+              initial: const [],
+              initialDrawWithFinger: true,
+              onChanged: (next) => strokes = next,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final center =
+            tester.getCenter(find.byKey(const ValueKey('drawing-input')));
+
+        // 1. Toque normal de polegar/dedo em Android (antes rejeitado como palma)
+        await tester.sendEventToBinding(
+          PointerDownEvent(
+            pointer: 101,
+            kind: PointerDeviceKind.touch,
+            position: center - const Offset(40, 0),
+            radiusMajor: 30,
+            size: 0.25,
+            timeStamp: const Duration(seconds: 1),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerMoveEvent(
+            pointer: 101,
+            kind: PointerDeviceKind.touch,
+            position: center + const Offset(40, 10),
+            radiusMajor: 30,
+            size: 0.25,
+            timeStamp: const Duration(milliseconds: 1050),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerUpEvent(
+            pointer: 101,
+            kind: PointerDeviceKind.touch,
+            position: center + const Offset(40, 10),
+            radiusMajor: 30,
+            size: 0.25,
+            timeStamp: const Duration(milliseconds: 1100),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(strokes.length, 1);
+
+        // 2. Ponteiro órfão/cancelado não impede o próximo traço
+        await tester.sendEventToBinding(
+          PointerDownEvent(
+            pointer: 202,
+            kind: PointerDeviceKind.touch,
+            position: center,
+            timeStamp: const Duration(seconds: 2),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerCancelEvent(
+            pointer: 202,
+            kind: PointerDeviceKind.touch,
+            position: center,
+            timeStamp: const Duration(milliseconds: 2050),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerDownEvent(
+            pointer: 203,
+            kind: PointerDeviceKind.touch,
+            position: center - const Offset(30, 30),
+            timeStamp: const Duration(seconds: 3),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerMoveEvent(
+            pointer: 203,
+            kind: PointerDeviceKind.touch,
+            position: center + const Offset(30, 30),
+            timeStamp: const Duration(milliseconds: 3060),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerUpEvent(
+            pointer: 203,
+            kind: PointerDeviceKind.touch,
+            position: center + const Offset(30, 30),
+            timeStamp: const Duration(milliseconds: 3120),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(strokes.length, 2);
+
+        // 3. Ponteiro preso sem cancel após timeout (>8s) também é descartado
+        await tester.sendEventToBinding(
+          PointerDownEvent(
+            pointer: 303,
+            kind: PointerDeviceKind.touch,
+            position: center,
+            timeStamp: const Duration(seconds: 4),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerDownEvent(
+            pointer: 304,
+            kind: PointerDeviceKind.touch,
+            position: center - const Offset(20, 40),
+            timeStamp: const Duration(seconds: 15),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerMoveEvent(
+            pointer: 304,
+            kind: PointerDeviceKind.touch,
+            position: center + const Offset(20, 40),
+            timeStamp: const Duration(milliseconds: 15060),
+          ),
+        );
+        await tester.sendEventToBinding(
+          PointerUpEvent(
+            pointer: 304,
+            kind: PointerDeviceKind.touch,
+            position: center + const Offset(20, 40),
+            timeStamp: const Duration(milliseconds: 15120),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(strokes.length, 3);
+
+        // 4. Barra estilo desktop no mobile alterna Régua e exibe modos sem overflow
+        final rulerBtn = find.byTooltip('Régua (R)');
+        await tester.ensureVisible(rulerBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(rulerBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('15°'), findsOneWidget);
+        expect(find.text('Fixo'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

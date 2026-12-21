@@ -423,9 +423,11 @@ enum _SelectionHandle {
   middleLeft,
 }
 
-class _PageInkLayerState extends State<PageInkLayer> {
+class _PageInkLayerState extends State<PageInkLayer>
+    with WidgetsBindingObserver {
   static const Duration _palmGraceWindow = Duration(milliseconds: 500);
   static const Duration _quickShapeHold = Duration(milliseconds: 450);
+  static const Duration _stalePointerTimeout = Duration(seconds: 8);
   static const double _handleHitRadius = 22.0;
 
   final ValueNotifier<int> _liveTick = ValueNotifier<int>(0);
@@ -438,6 +440,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
   // Rastreamento multi-toque para gestos Procreate (2 dedos = Undo, 3 = Redo)
   // e cancelamento de traço acidental quando o usuário faz pinça de zoom.
   final Map<int, Offset> _touchDownPositions = {};
+  final Map<int, Duration> _touchLastSeen = {};
   int _maxSimultaneousTouches = 0;
   bool _touchMovedSignificantly = false;
   DateTime? _touchGestureStarted;
@@ -469,7 +472,45 @@ class _PageInkLayerState extends State<PageInkLayer> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ctrl.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _touchDownPositions.clear();
+      _touchLastSeen.clear();
+      _maxSimultaneousTouches = 0;
+      _touchGestureStarted = null;
+      if (mounted) {
+        setState(_resetGesture);
+      } else {
+        _resetGesture();
+      }
+    }
+  }
+
+  void _pruneStaleTouches(Duration now) {
+    final stale = <int>[];
+    for (final entry in _touchLastSeen.entries) {
+      if ((now - entry.value) > _stalePointerTimeout) {
+        stale.add(entry.key);
+      }
+    }
+    if (stale.isEmpty) return;
+    for (final id in stale) {
+      _touchDownPositions.remove(id);
+      _touchLastSeen.remove(id);
+      if (_activePointer == id) {
+        _resetGesture();
+      }
+    }
+    if (_touchDownPositions.isEmpty) {
+      _maxSimultaneousTouches = 0;
+      _touchGestureStarted = null;
+    }
   }
 
   @override
@@ -483,6 +524,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _quickShapeTimer?.cancel();
     _ctrl.removeListener(_onControllerChanged);
     _liveTick.dispose();
@@ -644,12 +686,14 @@ class _PageInkLayerState extends State<PageInkLayer> {
     // Rastreia múltiplos dedos no modo Desenho para gestos Procreate e pinça.
     if (e.kind == PointerDeviceKind.touch &&
         widget.mode == CanvasEditorMode.draw) {
+      _pruneStaleTouches(e.timeStamp);
       if (_touchDownPositions.isEmpty) {
         _touchGestureStarted = DateTime.now();
         _maxSimultaneousTouches = 0;
         _touchMovedSignificantly = false;
       }
       _touchDownPositions[e.pointer] = e.localPosition;
+      _touchLastSeen[e.pointer] = e.timeStamp;
       if (_touchDownPositions.length > _maxSimultaneousTouches) {
         _maxSimultaneousTouches = _touchDownPositions.length;
       }
@@ -686,7 +730,11 @@ class _PageInkLayerState extends State<PageInkLayer> {
       return;
     }
 
-    if (_activePointer != null) return;
+    if (_activePointer == e.pointer) {
+      _resetGesture();
+    } else if (_activePointer != null) {
+      return;
+    }
 
     final effectiveTool = input.eraser
         ? PageInkTool.eraserStroke
@@ -787,6 +835,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
   void _onPointerMove(PointerMoveEvent e) {
     if (e.kind == PointerDeviceKind.touch &&
         _touchDownPositions.containsKey(e.pointer)) {
+      _touchLastSeen[e.pointer] = e.timeStamp;
       if ((e.localPosition - _touchDownPositions[e.pointer]!).distance > 18) {
         _touchMovedSignificantly = true;
       }
@@ -915,6 +964,7 @@ class _PageInkLayerState extends State<PageInkLayer> {
     if (e.kind == PointerDeviceKind.touch &&
         _touchDownPositions.containsKey(e.pointer)) {
       _touchDownPositions.remove(e.pointer);
+      _touchLastSeen.remove(e.pointer);
       if (_touchDownPositions.isEmpty && _touchGestureStarted != null) {
         final elapsed = DateTime.now().difference(_touchGestureStarted!);
         if (!_touchMovedSignificantly &&
@@ -1071,6 +1121,12 @@ class _PageInkLayerState extends State<PageInkLayer> {
         onPointerMove: _onPointerMove,
         onPointerUp: _onPointerUp,
         onPointerCancel: (e) {
+          _touchDownPositions.remove(e.pointer);
+          _touchLastSeen.remove(e.pointer);
+          if (_touchDownPositions.isEmpty) {
+            _maxSimultaneousTouches = 0;
+            _touchGestureStarted = null;
+          }
           if (e.pointer == _activePointer) setState(_resetGesture);
         },
         child: IgnorePointer(child: canvasStack),
@@ -1094,6 +1150,11 @@ class _PageInkLayerState extends State<PageInkLayer> {
         onPointerUp: _onPointerUp,
         onPointerCancel: (e) {
           _touchDownPositions.remove(e.pointer);
+          _touchLastSeen.remove(e.pointer);
+          if (_touchDownPositions.isEmpty) {
+            _maxSimultaneousTouches = 0;
+            _touchGestureStarted = null;
+          }
           if (e.pointer == _activePointer) setState(_resetGesture);
         },
         child: canvasStack,

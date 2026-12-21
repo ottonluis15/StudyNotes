@@ -169,13 +169,13 @@ void main() {
       );
       const widePalm = PointerDownEvent(
         kind: PointerDeviceKind.touch,
-        radiusMajor: 28,
+        radiusMajor: 56,
         size: 0.05,
       );
       const largePalm = PointerDownEvent(
         kind: PointerDeviceKind.touch,
         radiusMajor: 10,
-        size: 0.25,
+        size: 0.52,
       );
       const stylus = PointerDownEvent(
         kind: PointerDeviceKind.stylus,
@@ -219,7 +219,7 @@ void main() {
           pointer: 10,
           kind: PointerDeviceKind.touch,
           position: a,
-          radiusMajor: 30,
+          radiusMajor: 56,
           timeStamp: const Duration(seconds: 1),
         ),
       );

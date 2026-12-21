@@ -79,9 +79,10 @@ class DrawingPad extends StatefulWidget {
   State<DrawingPad> createState() => _DrawingPadState();
 }
 
-class _DrawingPadState extends State<DrawingPad> {
+class _DrawingPadState extends State<DrawingPad> with WidgetsBindingObserver {
   static const double _minPadZoom = 0.20;
   static const double _maxPadZoom = 4.0;
+  static const Duration _stalePointerTimeout = Duration(seconds: 8);
 
   late final PageInkController _controller;
   late DrawingPaperStyle _paper = widget.initialPaper;
@@ -107,6 +108,7 @@ class _DrawingPadState extends State<DrawingPad> {
   bool _spacePressed = false;
 
   final Set<int> _activeTouchPointers = {};
+  final Map<int, Duration> _activeTouchLastSeen = {};
   final Set<int> _activePenPointers = {};
   bool _lastCanPan = false;
   bool _lastCanScale = false;
@@ -139,9 +141,19 @@ class _DrawingPadState extends State<DrawingPad> {
     }
   }
 
+  void _clearTrackedPointers() {
+    _activeTouchPointers.clear();
+    _activeTouchLastSeen.clear();
+    _activePenPointers.clear();
+    _panningWithMouse = false;
+    _mousePanPointer = null;
+    _syncCanPan();
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = PageInkController(
       initialStrokes: widget.initial,
       drawWithFinger: widget.initialDrawWithFinger,
@@ -149,6 +161,14 @@ class _DrawingPadState extends State<DrawingPad> {
     _controller.addListener(_onControllerChangedForFocus);
     _viewCtrl.addListener(_onZoomChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestPadFocus());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _clearTrackedPointers();
+    }
   }
 
   void _onControllerChangedForFocus() {
@@ -163,6 +183,7 @@ class _DrawingPadState extends State<DrawingPad> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerChangedForFocus);
     _viewCtrl.removeListener(_onZoomChanged);
     _viewCtrl.dispose();
@@ -242,6 +263,7 @@ class _DrawingPadState extends State<DrawingPad> {
   }
 
   Future<void> _openBackgroundPicker() async {
+    _clearTrackedPointers();
     await showDrawingBackgroundSheet(
       context,
       currentPaper: _paper,
@@ -291,6 +313,7 @@ class _DrawingPadState extends State<DrawingPad> {
   }
 
   void _addTextBox() {
+    _clearTrackedPointers();
     _finishEditingTextBox();
     final isDarkBg = DrawingPad.isEffectivelyDark(
       _backgroundColorArgb,
@@ -392,6 +415,7 @@ class _DrawingPadState extends State<DrawingPad> {
   }
 
   Future<void> _confirmClear() async {
+    _clearTrackedPointers();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -423,7 +447,19 @@ class _DrawingPadState extends State<DrawingPad> {
 
   void _trackPointerDown(PointerDownEvent e) {
     if (e.kind == PointerDeviceKind.touch) {
+      final stale = <int>[];
+      for (final id in _activeTouchPointers) {
+        final seen = _activeTouchLastSeen[id];
+        if (seen == null || (e.timeStamp - seen) > _stalePointerTimeout) {
+          stale.add(id);
+        }
+      }
+      for (final id in stale) {
+        _activeTouchPointers.remove(id);
+        _activeTouchLastSeen.remove(id);
+      }
       _activeTouchPointers.add(e.pointer);
+      _activeTouchLastSeen[e.pointer] = e.timeStamp;
       _syncCanPan();
     } else if (e.kind == PointerDeviceKind.stylus ||
         e.kind == PointerDeviceKind.invertedStylus) {
@@ -447,7 +483,10 @@ class _DrawingPadState extends State<DrawingPad> {
   }
 
   void _trackPointerMove(PointerMoveEvent e) {
-    if (_panningWithMouse && e.pointer == _mousePanPointer) {
+    if (e.kind == PointerDeviceKind.touch &&
+        _activeTouchPointers.contains(e.pointer)) {
+      _activeTouchLastSeen[e.pointer] = e.timeStamp;
+    } else if (_panningWithMouse && e.pointer == _mousePanPointer) {
       final delta = e.position - _mousePanLastGlobal;
       _mousePanLastGlobal = e.position;
       _translatePadBy(delta);
@@ -457,6 +496,7 @@ class _DrawingPadState extends State<DrawingPad> {
   void _trackPointerEnd(PointerEvent e) {
     if (e.kind == PointerDeviceKind.touch) {
       _activeTouchPointers.remove(e.pointer);
+      _activeTouchLastSeen.remove(e.pointer);
       _syncCanPan();
     } else if (e.kind == PointerDeviceKind.stylus ||
         e.kind == PointerDeviceKind.invertedStylus) {
@@ -642,7 +682,29 @@ class _DrawingPadState extends State<DrawingPad> {
                             onSelected: _controller.setDrawWithFinger,
                           ),
                           const SizedBox(width: 4),
-                        ],
+                        ] else
+                          IconButton(
+                            tooltip: _controller.drawWithFinger
+                                ? 'Desenhar com o dedo ativo'
+                                : 'Somente caneta stylus',
+                            isSelected: _controller.drawWithFinger,
+                            style: _controller.drawWithFinger
+                                ? IconButton.styleFrom(
+                                    backgroundColor:
+                                        theme.colorScheme.primaryContainer,
+                                    foregroundColor:
+                                        theme.colorScheme.onPrimaryContainer,
+                                  )
+                                : null,
+                            icon: Icon(
+                              _controller.drawWithFinger
+                                  ? Icons.touch_app
+                                  : Icons.do_not_touch_outlined,
+                              size: 19,
+                            ),
+                            onPressed: () => _controller
+                                .setDrawWithFinger(!_controller.drawWithFinger),
+                          ),
                         IconButton(
                           tooltip: 'Adicionar caixa de texto',
                           onPressed: _addTextBox,
@@ -665,14 +727,15 @@ class _DrawingPadState extends State<DrawingPad> {
                     ),
                   ),
                 ),
-                // Barra completa no Desktop
-                if (!isCompact)
-                  InkFloatingToolbar(
-                    controller: _controller,
-                    isCompact: false,
-                    pageBounds: inkPage,
-                    onOpenPaperSettings: _openBackgroundPicker,
-                  ),
+                // Barra de pincéis completa (igual no Desktop e Mobile)
+                InkFloatingToolbar(
+                  controller: _controller,
+                  isCompact: isCompact,
+                  forceDesktopLayout: true,
+                  showPaperButton: !isCompact,
+                  pageBounds: inkPage,
+                  onOpenPaperSettings: _openBackgroundPicker,
+                ),
                 // Área principal de desenho com zoom 20%–400%
                 Expanded(
                   child: ColoredBox(
@@ -792,7 +855,7 @@ class _DrawingPadState extends State<DrawingPad> {
                                                     child: Listener(
                                                       behavior: HitTestBehavior
                                                           .translucent,
-                                                      onPointerDown: (_) {
+                                                      onPointerDown: (e) {
                                                         if (_editingTextBoxId !=
                                                                 null ||
                                                             _selectedTextBoxId !=
@@ -802,7 +865,11 @@ class _DrawingPadState extends State<DrawingPad> {
                                                                 true,
                                                           );
                                                         }
-                                                        _requestPadFocus();
+                                                        if (e.kind ==
+                                                            PointerDeviceKind
+                                                                .mouse) {
+                                                          _requestPadFocus();
+                                                        }
                                                       },
                                                       child: PageInkLayer(
                                                         listenerKey:
@@ -969,14 +1036,6 @@ class _DrawingPadState extends State<DrawingPad> {
                     ),
                   ),
                 ),
-                // Barra inferior alcançável pelo polegar no Mobile/Android
-                if (isCompact)
-                  InkFloatingToolbar(
-                    controller: _controller,
-                    isCompact: true,
-                    pageBounds: inkPage,
-                    onOpenPaperSettings: _openBackgroundPicker,
-                  ),
               ],
             ),
           ),

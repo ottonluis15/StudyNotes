@@ -19,6 +19,7 @@ import 'package:study_notes/features/editor/export/export_note.dart';
 import 'package:study_notes/features/editor/export/markdown_export.dart';
 import 'package:study_notes/features/editor/export/pdf_export.dart';
 import 'package:study_notes/features/editor/presentation/blocks/media_block.dart';
+import 'package:study_notes/features/editor/presentation/blocks/note_video_player.dart';
 import 'package:study_notes/features/editor/presentation/canvas/paper_background_painter.dart';
 import 'package:study_notes/features/notes/presentation/notes_providers.dart';
 import 'package:study_notes/features/notes/presentation/subject_notes_hub.dart';
@@ -45,6 +46,21 @@ void main() {
       expect(vimeo, isNotNull);
       expect(vimeo!.provider, 'Vimeo');
       expect(vimeo.privateHash, 'abcdef');
+    });
+
+    test('NoteVideoPlayer.buildEmbedRequest envia header Referer válido para YouTube e Vimeo', () {
+      final yt = VideoLink.parse('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90')!;
+      final ytReq = NoteVideoPlayer.buildEmbedRequest(yt, autoplay: true);
+      expect(ytReq.url?.host, 'www.youtube-nocookie.com');
+      expect(ytReq.url?.queryParameters['start'], '90');
+      expect(ytReq.url?.queryParameters['autoplay'], '1');
+      expect(ytReq.headers?['Referer'], NoteVideoPlayer.appReferer);
+
+      final vimeo = VideoLink.parse('https://vimeo.com/123456789/abcdef#t=42s')!;
+      final vimeoReq = NoteVideoPlayer.buildEmbedRequest(vimeo);
+      expect(vimeoReq.url?.host, 'player.vimeo.com');
+      expect(vimeoReq.url?.fragment, 't=42s');
+      expect(vimeoReq.headers?['Referer'], NoteVideoPlayer.appReferer);
     });
 
     late AppDatabase db;

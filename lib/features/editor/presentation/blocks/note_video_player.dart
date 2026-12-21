@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -78,9 +77,9 @@ Future<void> showVideoPlayerModal(
   );
 }
 
-/// Player incorporado para YouTube e Vimeo via WebView, utilizando wrapper HTML
-/// com `referrerpolicy="strict-origin-when-cross-origin"` para evitar bloqueio
-/// Erro 153 em WebView Android / WebView2 Windows.
+/// Player incorporado para YouTube e Vimeo via WebView, enviando header HTTP
+/// `Referer` identificando o aplicativo (`appReferer`) em `URLRequest` nativo
+/// para evitar Erro 153 no Android WebView e no Windows WebView2.
 class NoteVideoPlayer extends StatefulWidget {
   const NoteVideoPlayer({
     super.key,
@@ -88,6 +87,18 @@ class NoteVideoPlayer extends StatefulWidget {
     this.autoplay = false,
     this.onOpenExternal,
   });
+
+  static const String appReferer = 'https://com.ottonluis15.studynotes/';
+
+  /// Monta a requisição de embed com o header `Referer` exigido pelo YouTube.
+  static URLRequest buildEmbedRequest(
+    VideoLink link, {
+    bool autoplay = false,
+  }) =>
+      URLRequest(
+        url: WebUri.uri(link.embedAt(link.seconds, autoplay: autoplay)),
+        headers: const {'Referer': appReferer},
+      );
 
   final VideoLink link;
   final bool autoplay;
@@ -125,55 +136,9 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
         autoplay: widget.autoplay,
       );
 
-  WebUri get _baseUri => WebUri(
-        widget.link.provider == 'YouTube'
-            ? 'https://www.youtube.com'
-            : 'https://player.vimeo.com',
-      );
-
-  String _buildEmbedHtml(Uri uri) {
-    final escapedUrl = const HtmlEscape(HtmlEscapeMode.attribute)
-        .convert(uri.toString());
-    return '''<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="referrer" content="strict-origin-when-cross-origin">
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      background: #000;
-      overflow: hidden;
-    }
-    iframe {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      border: 0;
-    }
-  </style>
-</head>
-<body>
-  <iframe
-    src="$escapedUrl"
-    title="Player de vídeo"
-    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-    referrerpolicy="strict-origin-when-cross-origin"
-    allowfullscreen>
-  </iframe>
-</body>
-</html>''';
-  }
-
-  InAppWebViewInitialData _buildInitialData(Uri uri) => InAppWebViewInitialData(
-        data: _buildEmbedHtml(uri),
-        baseUrl: _baseUri,
-        historyUrl: _baseUri,
+  URLRequest get _embedRequest => NoteVideoPlayer.buildEmbedRequest(
+        widget.link,
+        autoplay: widget.autoplay,
       );
 
   Future<WebViewEnvironment?> _initEnvironment() async {
@@ -203,13 +168,7 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
       _failed = false;
       final ctrl = _controller;
       if (ctrl != null) {
-        unawaited(
-          ctrl.loadData(
-            data: _buildEmbedHtml(nextUri),
-            baseUrl: _baseUri,
-            historyUrl: _baseUri,
-          ),
-        );
+        unawaited(ctrl.loadUrl(urlRequest: _embedRequest));
       }
     }
   }
@@ -218,13 +177,7 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
     setState(() => _failed = false);
     final ctrl = _controller;
     if (ctrl != null) {
-      unawaited(
-        ctrl.loadData(
-          data: _buildEmbedHtml(_embedUri),
-          baseUrl: _baseUri,
-          historyUrl: _baseUri,
-        ),
-      );
+      unawaited(ctrl.loadUrl(urlRequest: _embedRequest));
     }
   }
 
@@ -253,12 +206,14 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
         }
         return InAppWebView(
           webViewEnvironment: snapshot.data,
-          initialData: _buildInitialData(_embedUri),
+          initialUrlRequest: _embedRequest,
           initialSettings: InAppWebViewSettings(
             allowsInlineMediaPlayback: true,
             mediaPlaybackRequiresUserGesture: !widget.autoplay,
             javaScriptEnabled: true,
             domStorageEnabled: true,
+            thirdPartyCookiesEnabled: true,
+            databaseEnabled: true,
             allowFileAccess: false,
             allowContentAccess: false,
             useShouldOverrideUrlLoading: true,

@@ -96,7 +96,7 @@ void main() {
     );
 
     testWidgets(
-      'DrawingPad mobile (360×740) exibe bottom sheet completo e zoom até 20%',
+      'DrawingPad mobile (360×740) exibe barra de pincéis igual à do desktop e zoom até 20%',
       (tester) async {
         tester.view.physicalSize = const Size(360, 740);
         tester.view.devicePixelRatio = 1.0;
@@ -115,18 +115,25 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Abre sheet de pincéis e confirma ferramentas avançadas
-        await tester.tap(find.byTooltip('Escolher cor'));
-        await tester.pumpAndSettle();
-        expect(find.text('Pincéis e ferramentas'), findsOneWidget);
-        expect(find.text('Caneta tinteiro'), findsOneWidget);
-        expect(find.text('Lápis'), findsOneWidget);
-        expect(find.text('Balde (preencher forma)'), findsOneWidget);
-        expect(find.text('Borracha de precisão'), findsOneWidget);
-        expect(find.text('Estabilizador'), findsOneWidget);
-        expect(find.text('Formas inteligentes'), findsOneWidget);
-        Navigator.of(tester.element(find.text('Pincéis e ferramentas'))).pop();
-        await tester.pumpAndSettle();
+        // Barra horizontal completa no topo (igual à do desktop, sem BottomSheet)
+        for (final tooltip in const [
+          'Caneta esferográfica (P)',
+          'Caneta tinteiro (T)',
+          'Lápis (L)',
+          'Marca-texto (M)',
+          'Balde (preencher forma) (G)',
+          'Borracha de traço (E)',
+          'Borracha de precisão (E)',
+          'Selecionar e mover (S)',
+          'Régua (R)',
+        ]) {
+          final btn = find.byTooltip(tooltip);
+          expect(btn, findsOneWidget);
+        }
+
+        // Apenas um botão de papel/fundo (no cabeçalho, sem duplicar na barra)
+        expect(find.byTooltip('Papel e cor de fundo'), findsOneWidget);
+        expect(tester.takeException(), isNull);
 
         // Abre seletor de fundo no mobile
         await tester.tap(find.byTooltip('Papel e cor de fundo'));

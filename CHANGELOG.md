@@ -4,6 +4,24 @@ Todas as mudanças relevantes do **Study Notes (Caderno de Estudos)** são docum
 
 ---
 
+## [1.7.1] — 2026-12-21
+
+### Melhorado
+- **Barra de pincéis igual à do Desktop no "Inserir desenho" (`DrawingPad`) Mobile**:
+  - Substituída a barra inferior compacta pela mesma barra horizontal completa no topo (todas as 9 ferramentas, paleta de cores, sliders de espessura/opacidade, estabilizador, formas inteligentes, régua e desfazer/refazer), sem duplicar o botão de papel/fundo.
+  - Adicionado botão compacto **Desenhar com o dedo / Somente caneta stylus** no cabeçalho do mobile.
+
+### Corrigido
+- **YouTube Erro 153 ("Erro de configuração do player de vídeo")**:
+  - Substituído `initialData`/`loadData` por `initialUrlRequest`/`loadUrl` com header HTTP `Referer: https://com.ottonluis15.studynotes/` (`NoteVideoPlayer.buildEmbedRequest`) e habilitados `thirdPartyCookiesEnabled` e `databaseEnabled`, corrigindo a reprodução no Android WebView e no Windows WebView2.
+- **Falha intermitente ao desenhar no Mobile ("Inserir desenho")**:
+  - Ajustados os limiares de rejeição de palma em `PenInput` (`palmRadiusThreshold: 48.0`, `palmSizeThreshold: 0.45`) para não descartar toques normais de dedo/polegar em telas Android.
+  - Adicionados `WidgetsBindingObserver`, limpeza por timeout (`8s`) de ponteiros órfãos e reset seguro em `onPointerCancel` em `PageInkLayer` e `DrawingPad`, evitando travamento do canvas após gestos interrompidos ou modais.
+  - Garantido `initialDrawWithFinger = true` em Android/iOS (inclusive em paisagem e tablets) e removida a espera de duplo toque no modo Texto ao abrir caixas de desenho flutuantes.
+- **Testes automatizados**: atualizados `test/stage_3_drawing_test.dart`, `test/v150_drawing_and_zoom_test.dart`, `test/v170_drawing_and_ink_test.dart` e `test/v170_video_folders_export_test.dart` (`107/107` passando).
+
+---
+
 ## [1.7.0] — 2026-12-20
 
 ### Adicionado

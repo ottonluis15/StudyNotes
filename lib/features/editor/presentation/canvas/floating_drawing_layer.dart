@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
@@ -151,7 +152,8 @@ class _FloatingDrawingLayerState extends State<FloatingDrawingLayer> {
           initialBorderWidth: latestBorderWidth,
           sheetIsDark: widget.sheetIsDark,
           initialTextBoxes: latestTextBoxes,
-          initialDrawWithFinger: widget.isCompact,
+          initialDrawWithFinger:
+              widget.isCompact || Platform.isAndroid || Platform.isIOS,
           onChanged: (next) {
             latestStrokes = List.unmodifiable(next);
             pushUpdate();
@@ -574,7 +576,9 @@ class _FloatingDrawingNodeState extends State<_FloatingDrawingNode> {
                         widget.onTapSelect();
                       }
                     },
-                    onDoubleTap: widget.onEdit,
+                    onDoubleTap: widget.mode == CanvasEditorMode.text
+                        ? null
+                        : widget.onEdit,
                     onPanStart: widget.mode == CanvasEditorMode.objects
                         ? _startMove
                         : null,

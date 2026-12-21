@@ -15,8 +15,8 @@ class PenInput {
   static final _ReadAxes? _read = _load();
 
   /// Limiares conservadores para detectar contato amplo de palma em telas touch.
-  static const double palmRadiusThreshold = 22.0;
-  static const double palmSizeThreshold = 0.18;
+  static const double palmRadiusThreshold = 48.0;
+  static const double palmSizeThreshold = 0.45;
 
   static _ReadAxes? _load() {
     if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {

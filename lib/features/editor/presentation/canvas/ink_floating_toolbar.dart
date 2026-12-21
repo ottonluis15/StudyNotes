@@ -18,12 +18,16 @@ class InkFloatingToolbar extends StatelessWidget {
     required this.isCompact,
     required this.pageBounds,
     required this.onOpenPaperSettings,
+    this.forceDesktopLayout = false,
+    this.showPaperButton = true,
   });
 
   final PageInkController controller;
   final bool isCompact;
   final Size pageBounds;
   final VoidCallback onOpenPaperSettings;
+  final bool forceDesktopLayout;
+  final bool showPaperButton;
 
   static IconData iconForTool(PageInkTool tool) => switch (tool) {
         PageInkTool.pen => LucideIcons.penTool,
@@ -53,8 +57,9 @@ class InkFloatingToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: controller,
-      builder: (context, _) =>
-          isCompact ? _buildMobileBar(context) : _buildDesktopBar(context),
+      builder: (context, _) => (!forceDesktopLayout && isCompact)
+          ? _buildMobileBar(context)
+          : _buildDesktopBar(context),
     );
   }
 
@@ -251,11 +256,12 @@ class InkFloatingToolbar extends StatelessWidget {
             onPressed: () =>
                 controller.setQuickShapeEnabled(!controller.quickShapeEnabled),
           ),
-          _ToolBtn(
-            tooltip: 'Papel e cor de fundo',
-            icon: LucideIcons.notebookText,
-            onPressed: onOpenPaperSettings,
-          ),
+          if (showPaperButton)
+            _ToolBtn(
+              tooltip: 'Papel e cor de fundo',
+              icon: LucideIcons.notebookText,
+              onPressed: onOpenPaperSettings,
+            ),
           const _DividerV(),
           _ToolBtn(
             tooltip: 'Desfazer traço (Ctrl+Z)',
