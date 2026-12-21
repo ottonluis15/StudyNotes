@@ -48,19 +48,41 @@ void main() {
       expect(vimeo.privateHash, 'abcdef');
     });
 
-    test('NoteVideoPlayer.buildEmbedRequest envia header Referer válido para YouTube e Vimeo', () {
+    test('NoteVideoPlayer serve iframe virtual HTTPS com origin e Referrer-Policy válidos', () {
       final yt = VideoLink.parse('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90')!;
-      final ytReq = NoteVideoPlayer.buildEmbedRequest(yt, autoplay: true);
-      expect(ytReq.url?.host, 'www.youtube-nocookie.com');
-      expect(ytReq.url?.queryParameters['start'], '90');
-      expect(ytReq.url?.queryParameters['autoplay'], '1');
-      expect(ytReq.headers?['Referer'], NoteVideoPlayer.appReferer);
+      final ytUri = NoteVideoPlayer.buildIframeUri(yt, autoplay: true);
+      expect(ytUri.host, 'www.youtube.com');
+      expect(ytUri.path, '/embed/dQw4w9WgXcQ');
+      expect(ytUri.queryParameters['origin'], NoteVideoPlayer.appOrigin);
+      expect(
+        ytUri.queryParameters['widget_referrer'],
+        NoteVideoPlayer.appReferer,
+      );
+      expect(ytUri.queryParameters['enablejsapi'], '1');
+      expect(ytUri.queryParameters['start'], '90');
+      expect(ytUri.queryParameters['autoplay'], '1');
 
       final vimeo = VideoLink.parse('https://vimeo.com/123456789/abcdef#t=42s')!;
-      final vimeoReq = NoteVideoPlayer.buildEmbedRequest(vimeo);
-      expect(vimeoReq.url?.host, 'player.vimeo.com');
-      expect(vimeoReq.url?.fragment, 't=42s');
-      expect(vimeoReq.headers?['Referer'], NoteVideoPlayer.appReferer);
+      final vimeoUri = NoteVideoPlayer.buildIframeUri(vimeo);
+      expect(vimeoUri.host, 'player.vimeo.com');
+      expect(vimeoUri.fragment, 't=42s');
+
+      final html = NoteVideoPlayer.buildEmbedHtml(yt, autoplay: true);
+      expect(
+        html,
+        contains('<meta name="referrer" content="strict-origin-when-cross-origin">'),
+      );
+      expect(html, contains('referrerpolicy="strict-origin-when-cross-origin"'));
+      expect(html, isNot(contains('loading="lazy"')));
+
+      final resp = NoteVideoPlayer.buildVirtualPageResponse(yt, autoplay: true);
+      expect(resp.statusCode, 200);
+      expect(resp.contentType, 'text/html');
+      expect(
+        resp.headers?['Referrer-Policy'],
+        'strict-origin-when-cross-origin',
+      );
+      expect(utf8.decode(resp.data!), html);
     });
 
     late AppDatabase db;

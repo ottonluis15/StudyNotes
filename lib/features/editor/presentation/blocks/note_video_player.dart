@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -77,9 +78,11 @@ Future<void> showVideoPlayerModal(
   );
 }
 
-/// Player incorporado para YouTube e Vimeo via WebView, enviando header HTTP
-/// `Referer` identificando o aplicativo (`appReferer`) em `URLRequest` nativo
-/// para evitar Erro 153 no Android WebView e no Windows WebView2.
+/// Player incorporado para YouTube e Vimeo via WebView, servindo uma página
+/// HTML pai em origem virtual HTTPS (`https://com.ottonluis15.studynotes/player.html`)
+/// via `shouldInterceptRequest` no Android e Windows WebView2, com `<iframe>`
+/// usando `referrerpolicy="strict-origin-when-cross-origin"`, `origin` e
+/// User-Agent limpo no Android para evitar Erro 153 (Windows) e Erro 152-4 (Android).
 class NoteVideoPlayer extends StatefulWidget {
   const NoteVideoPlayer({
     super.key,
@@ -88,16 +91,94 @@ class NoteVideoPlayer extends StatefulWidget {
     this.onOpenExternal,
   });
 
-  static const String appReferer = 'https://com.ottonluis15.studynotes/';
+  static const String appHost = 'com.ottonluis15.studynotes';
+  static const String appOrigin = 'https://$appHost';
+  static const String appReferer = '$appOrigin/';
+  static const String androidChromeUserAgent =
+      'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
-  /// Monta a requisição de embed com o header `Referer` exigido pelo YouTube.
-  static URLRequest buildEmbedRequest(
+  /// Gera a URI usada no `src` do `<iframe>` dentro do player embarcado.
+  /// Para YouTube usa `www.youtube.com/embed` com `origin`, `widget_referrer`
+  /// e `enablejsapi=1` para compatibilidade com Android WebView e WebView2.
+  static Uri buildIframeUri(VideoLink link, {bool autoplay = false}) {
+    final s = link.seconds.clamp(0, 2147483647);
+    if (link.provider == 'YouTube') {
+      return Uri.https(
+        'www.youtube.com',
+        '/embed/${link.id}',
+        {
+          'playsinline': '1',
+          'rel': '0',
+          'modestbranding': '1',
+          'enablejsapi': '1',
+          'origin': appOrigin,
+          'widget_referrer': appReferer,
+          if (s > 0) 'start': '$s',
+          if (autoplay) 'autoplay': '1',
+        },
+      );
+    }
+    return link.embedAt(s, autoplay: autoplay);
+  }
+
+  /// Monta o HTML5 da página pai contendo o `<iframe>` sem `loading="lazy"` e
+  /// com política `strict-origin-when-cross-origin`.
+  static String buildEmbedHtml(VideoLink link, {bool autoplay = false}) {
+    final escapedUrl = const HtmlEscape(HtmlEscapeMode.attribute)
+        .convert(buildIframeUri(link, autoplay: autoplay).toString());
+    return '''<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+    iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <iframe
+    src="$escapedUrl"
+    title="Player de vídeo"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+    referrerpolicy="strict-origin-when-cross-origin"
+    allowfullscreen>
+  </iframe>
+</body>
+</html>''';
+  }
+
+  /// Resposta HTTP sintética servida via `shouldInterceptRequest` para dar ao
+  /// WebView uma origem `https://` real com header `Referrer-Policy`.
+  static WebResourceResponse buildVirtualPageResponse(
     VideoLink link, {
     bool autoplay = false,
   }) =>
-      URLRequest(
-        url: WebUri.uri(link.embedAt(link.seconds, autoplay: autoplay)),
-        headers: const {'Referer': appReferer},
+      WebResourceResponse(
+        contentType: 'text/html',
+        contentEncoding: 'utf-8',
+        statusCode: 200,
+        reasonPhrase: 'OK',
+        headers: const {
+          'Referrer-Policy': 'strict-origin-when-cross-origin',
+          'Cache-Control': 'no-store',
+        },
+        data: utf8.encode(buildEmbedHtml(link, autoplay: autoplay)),
       );
 
   final VideoLink link;
@@ -115,6 +196,7 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
   bool _failed = false;
 
   static const Set<String> _allowedHosts = {
+    NoteVideoPlayer.appHost,
     'youtube.com',
     'www.youtube.com',
     'm.youtube.com',
@@ -125,21 +207,38 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
     'player.vimeo.com',
   };
 
+  int _loadNonce = 0;
+  late final URLRequest _initialVirtualRequest = _nextVirtualRequest();
+
+  bool get _usesVirtualHost => Platform.isAndroid || Platform.isWindows;
+
   static bool get _supportsEmbeddedWebView =>
       Platform.isAndroid ||
       Platform.isIOS ||
       Platform.isMacOS ||
       Platform.isWindows;
 
-  Uri get _embedUri => widget.link.embedAt(
-        widget.link.seconds,
-        autoplay: widget.autoplay,
+  URLRequest _nextVirtualRequest() => URLRequest(
+        url: WebUri('${NoteVideoPlayer.appOrigin}/player.html?v=${++_loadNonce}'),
       );
 
-  URLRequest get _embedRequest => NoteVideoPlayer.buildEmbedRequest(
-        widget.link,
-        autoplay: widget.autoplay,
+  void _reloadPlayer(InAppWebViewController ctrl) {
+    if (_usesVirtualHost) {
+      unawaited(ctrl.loadUrl(urlRequest: _nextVirtualRequest()));
+    } else {
+      final base = WebUri(NoteVideoPlayer.appReferer);
+      unawaited(
+        ctrl.loadData(
+          data: NoteVideoPlayer.buildEmbedHtml(
+            widget.link,
+            autoplay: widget.autoplay,
+          ),
+          baseUrl: base,
+          historyUrl: base,
+        ),
       );
+    }
+  }
 
   Future<WebViewEnvironment?> _initEnvironment() async {
     if (!Platform.isWindows) return null;
@@ -159,16 +258,19 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
   @override
   void didUpdateWidget(covariant NoteVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldUri = oldWidget.link.embedAt(
-      oldWidget.link.seconds,
+    final oldUri = NoteVideoPlayer.buildIframeUri(
+      oldWidget.link,
       autoplay: oldWidget.autoplay,
     );
-    final nextUri = _embedUri;
+    final nextUri = NoteVideoPlayer.buildIframeUri(
+      widget.link,
+      autoplay: widget.autoplay,
+    );
     if (oldUri != nextUri) {
       _failed = false;
       final ctrl = _controller;
       if (ctrl != null) {
-        unawaited(ctrl.loadUrl(urlRequest: _embedRequest));
+        _reloadPlayer(ctrl);
       }
     }
   }
@@ -177,7 +279,7 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
     setState(() => _failed = false);
     final ctrl = _controller;
     if (ctrl != null) {
-      unawaited(ctrl.loadUrl(urlRequest: _embedRequest));
+      _reloadPlayer(ctrl);
     }
   }
 
@@ -206,7 +308,17 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
         }
         return InAppWebView(
           webViewEnvironment: snapshot.data,
-          initialUrlRequest: _embedRequest,
+          initialUrlRequest: _usesVirtualHost ? _initialVirtualRequest : null,
+          initialData: _usesVirtualHost
+              ? null
+              : InAppWebViewInitialData(
+                  data: NoteVideoPlayer.buildEmbedHtml(
+                    widget.link,
+                    autoplay: widget.autoplay,
+                  ),
+                  baseUrl: WebUri(NoteVideoPlayer.appReferer),
+                  historyUrl: WebUri(NoteVideoPlayer.appReferer),
+                ),
           initialSettings: InAppWebViewSettings(
             allowsInlineMediaPlayback: true,
             mediaPlaybackRequiresUserGesture: !widget.autoplay,
@@ -217,10 +329,25 @@ class _NoteVideoPlayerState extends State<NoteVideoPlayer> {
             allowFileAccess: false,
             allowContentAccess: false,
             useShouldOverrideUrlLoading: true,
+            useShouldInterceptRequest: _usesVirtualHost,
             useHybridComposition: true,
             mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+            userAgent: Platform.isAndroid
+                ? NoteVideoPlayer.androidChromeUserAgent
+                : null,
           ),
           onWebViewCreated: (controller) => _controller = controller,
+          shouldInterceptRequest: (_, request) async {
+            if (_usesVirtualHost &&
+                request.url.host.toLowerCase() == NoteVideoPlayer.appHost &&
+                request.url.path == '/player.html') {
+              return NoteVideoPlayer.buildVirtualPageResponse(
+                widget.link,
+                autoplay: widget.autoplay,
+              );
+            }
+            return null;
+          },
           shouldOverrideUrlLoading: (_, action) async {
             final uri = action.request.url;
             if (!action.isForMainFrame) return NavigationActionPolicy.ALLOW;
