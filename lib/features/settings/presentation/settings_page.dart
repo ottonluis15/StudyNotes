@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/layout/breakpoints.dart';
 import '../../sync/presentation/sync_settings_card.dart';
+import 'app_update_card.dart';
 import 'backup_card.dart';
 import 'settings_providers.dart';
 
@@ -163,6 +164,10 @@ class SettingsPage extends ConsumerWidget {
               const _SectionHeader(
                   icon: LucideIcons.database, title: 'Backup e restauração'),
               const BackupCard(),
+              const SizedBox(height: 18),
+              const _SectionHeader(
+                  icon: LucideIcons.download, title: 'Atualizações'),
+              const AppUpdateCard(),
               const SizedBox(height: 18),
               const _SectionHeader(
                   icon: LucideIcons.hardDrive, title: 'Armazenamento'),

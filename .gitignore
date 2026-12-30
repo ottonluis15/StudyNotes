@@ -70,3 +70,4 @@ sync_session.json
 key.properties
 *.jks
 *.keystore
+github-secrets*.txt

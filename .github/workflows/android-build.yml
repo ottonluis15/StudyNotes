@@ -38,7 +38,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Configure optional release keystore
+      - name: Configure release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -54,18 +54,33 @@ jobs:
           storeFile=upload-keystore.jks
           EOF
             echo "Keystore de produção configurada."
+            keytool -list -v -keystore android/app/upload-keystore.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -E "SHA256:|Valid from:" || true
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "::error::Secrets ANDROID_KEYSTORE_* nao configurados! Publicar Release sem keystore permanente impede atualizar o app Android sem desinstalar."
+            echo "Execute scripts/setup_android_signing.ps1 localmente e cadastre os 4 secrets no GitHub -> Settings -> Secrets and variables -> Actions."
+            exit 1
           else
-            echo "Sem secrets de keystore; usando assinatura padrão instalável para APK."
+            echo "::warning::Sem secrets de keystore; usando assinatura temporaria apenas para build manual de teste."
           fi
 
       - name: Read app version
         id: version
         run: |
-          VER=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          FULL_VER=$(grep -E '^version:' pubspec.yaml | awk '{print $2}')
+          VER=$(echo "$FULL_VER" | cut -d'+' -f1)
+          CODE=$(echo "$FULL_VER" | cut -d'+' -f2)
+          if ! [[ "$CODE" =~ ^[0-9]+$ ]]; then
+            echo "::error::versionCode invalido em pubspec.yaml ($FULL_VER). Use o formato X.Y.Z+N."
+            exit 1
+          fi
+          echo "Versao: $VER (versionCode=$CODE)"
           echo "app_version=$VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
 
       - name: Build universal APK (release)
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release
+          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "Owner:|SHA256:" || true
 
       - name: Build split APKs per ABI (release)
         run: flutter build apk --release --split-per-abi

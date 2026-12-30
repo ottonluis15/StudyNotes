@@ -224,7 +224,7 @@ void main() {
         await tester.tap(find.byTooltip('Pesquisar folha'));
         await tester.pumpAndSettle();
         await tester.enterText(
-          find.widgetWithText(TextField, 'Buscar por texto ou nº da folha (ex.: 3)...'),
+          find.byKey(const ValueKey('sheet-gallery-search')),
           'termodinamica',
         );
         await tester.pumpAndSettle();

@@ -88,6 +88,7 @@ class NotePageConfig {
     this.showMarginLine = true,
     this.pageHeight = kUnifiedPageMinHeight,
     this.orientation = PageOrientation.portrait,
+    this.bookmarked = false,
   });
 
   final DrawingPaperStyle paper;
@@ -99,6 +100,7 @@ class NotePageConfig {
   final bool showMarginLine;
   final double pageHeight;
   final PageOrientation orientation;
+  final bool bookmarked;
 
   double get pageWidth => orientation == PageOrientation.landscape
       ? kUnifiedLandscapeWidth
@@ -132,6 +134,7 @@ class NotePageConfig {
     bool? showMarginLine,
     double? pageHeight,
     PageOrientation? orientation,
+    bool? bookmarked,
   }) {
     return NotePageConfig(
       paper: paper ?? this.paper,
@@ -141,6 +144,7 @@ class NotePageConfig {
       showMarginLine: showMarginLine ?? this.showMarginLine,
       pageHeight: pageHeight ?? this.pageHeight,
       orientation: orientation ?? this.orientation,
+      bookmarked: bookmarked ?? this.bookmarked,
     );
   }
 
@@ -166,6 +170,7 @@ class NotePageConfig {
         'showMargin': showMarginLine,
         'pageHeight': pageHeight,
         'orientation': orientation.key,
+        if (bookmarked) 'bookmarked': true,
       };
 
   static NotePageConfig fromJson(Map<String, dynamic> map) {
@@ -187,6 +192,7 @@ class NotePageConfig {
       showMarginLine: map['showMargin'] != false,
       pageHeight: height,
       orientation: orientation,
+      bookmarked: map['bookmarked'] == true,
     );
   }
 
@@ -200,7 +206,8 @@ class NotePageConfig {
           other.lineSpacing == lineSpacing &&
           other.showMarginLine == showMarginLine &&
           other.pageHeight == pageHeight &&
-          other.orientation == orientation;
+          other.orientation == orientation &&
+          other.bookmarked == bookmarked;
 
   @override
   int get hashCode => Object.hash(
@@ -211,6 +218,7 @@ class NotePageConfig {
         showMarginLine,
         pageHeight,
         orientation,
+        bookmarked,
       );
 }
 

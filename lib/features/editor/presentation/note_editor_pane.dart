@@ -15,6 +15,7 @@ import '../../../app/theme/subject_palette.dart';
 import '../../../core/layout/breakpoints.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../notes/domain/note_entity.dart';
+import '../../notes/presentation/note_sheet_thumbnail.dart';
 import '../../notes/presentation/notes_providers.dart';
 import '../../settings/presentation/settings_providers.dart';
 import '../../tags/presentation/tag_picker_dialog.dart';
@@ -33,6 +34,7 @@ import 'blocks/media_block.dart';
 import 'canvas/floating_drawing_layer.dart';
 import 'canvas/floating_image_layer.dart';
 import 'canvas/ink_floating_toolbar.dart';
+import 'canvas/note_sheets_gallery.dart';
 import 'canvas/page_ink_layer.dart';
 import 'canvas/paper_background_painter.dart';
 import 'editor_shortcuts.dart';
@@ -370,10 +372,17 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
           ),
       ];
 
+      final requested = ref.read(requestedNotePageIndexProvider);
+      var initialPage = 0;
+      if (requested != null && requested.noteId == noteId) {
+        ref.read(requestedNotePageIndexProvider.notifier).state = null;
+        initialPage = requested.pageIndex.clamp(0, runtimes.length - 1);
+      }
+
       _titleController.text = note.title;
       _loadedNoteId = noteId;
       _canvasState = canvas;
-      _activePageIndex = 0;
+      _activePageIndex = initialPage;
 
       setState(() {
         _pages
@@ -385,6 +394,11 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
       });
       for (var i = 0; i < _pages.length; i++) {
         _ensurePageFitsDocument(i, _pages[i].editorState);
+      }
+      if (initialPage > 0 && _pageLayoutMode != PageLayoutMode.single) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _focusPageInMultiLayout(initialPage);
+        });
       }
     } catch (e) {
       if (mounted && widget.noteId == noteId) {
@@ -967,21 +981,24 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
     await editor.apply(tx);
   }
 
-  /// Abre busca/salto rápido de folha por número (ex.: `3`) ou texto contido.
+  /// Abre a galeria visual de todas as folhas (Sumário, Grade e Marcadas)
+  /// com busca por número ou texto e marcação de favoritas.
   Future<void> _openPageSearchSheet() async {
     if (_pages.isEmpty) return;
-    final entries = <_PageSearchEntry>[
+    final sheets = <SheetPreviewData>[
       for (var i = 0; i < _pages.length; i++)
         () {
           final docText = DocumentMapper.extractPlainTextFromDocumentJson(
             _pages[i].editorState.document.toJson(),
           );
-          final captions = _canvasState
-              .floatingImagesAt(i)
-              .map((img) => img.caption.isEmpty ? img.name : '${img.name} ${img.caption}')
+          final imgs = _canvasState.floatingImagesAt(i);
+          final drws = _canvasState.floatingDrawingsAt(i);
+          final captions = imgs
+              .map((img) => img.caption.isEmpty
+                  ? img.name
+                  : '${img.name} ${img.caption}')
               .join(' ');
-          final drawingTexts = _canvasState
-              .floatingDrawingsAt(i)
+          final drawingTexts = drws
               .expand((drw) => drw.textBoxes)
               .map((box) => box.text.trim())
               .where((s) => s.isNotEmpty)
@@ -989,52 +1006,39 @@ class _NoteEditorPaneState extends ConsumerState<NoteEditorPane>
           final combined = [docText, captions, drawingTexts]
               .where((s) => s.trim().isNotEmpty)
               .join('\n');
-          return _PageSearchEntry(
+          final lines = docText
+              .split('\n')
+              .map((l) => l.trim())
+              .where((l) => l.isNotEmpty)
+              .take(6)
+              .toList(growable: false);
+          return SheetPreviewData(
             index: i,
-            orientation: _canvasState.pageConfigAt(i).orientation,
-            plainText: combined,
-            imageCount: _canvasState.floatingImagesAt(i).length,
-            drawingCount: _canvasState.floatingDrawingsAt(i).length +
-                (_canvasState.pageStrokesAt(i).isNotEmpty ? 1 : 0),
+            pageConfig: _canvasState.pageConfigAt(i),
+            title: i == 0 ? _titleController.text : '',
+            excerptLines: lines,
+            searchableText: combined,
+            floatingImages: imgs,
+            floatingDrawings: drws,
+            pageStrokes: _canvasState.pageStrokesAt(i),
           );
         }(),
     ];
 
-    final isCompact = Breakpoints.isCompact(context);
-    int? chosen;
-    if (isCompact) {
-      chosen = await showModalBottomSheet<int>(
-        context: context,
-        showDragHandle: true,
-        isScrollControlled: true,
-        builder: (ctx) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(ctx).bottom,
-          ),
-          child: SizedBox(
-            height: MediaQuery.sizeOf(ctx).height * 0.68,
-            child: _PageSearchBody(
-              entries: entries,
-              currentIndex: _activePageIndex,
-            ),
-          ),
-        ),
-      );
-    } else {
-      chosen = await showDialog<int>(
-        context: context,
-        builder: (ctx) => Dialog(
-          child: SizedBox(
-            width: 440,
-            height: 460,
-            child: _PageSearchBody(
-              entries: entries,
-              currentIndex: _activePageIndex,
-            ),
-          ),
-        ),
-      );
-    }
+    final chosen = await showNoteSheetsGallery(
+      context,
+      sheets: sheets,
+      currentIndex: _activePageIndex,
+      images: NoteImages(ref.read(databaseProvider)),
+      noteTitle: _titleController.text,
+      onToggleBookmark: (pageIndex, bookmarked) {
+        if (!mounted || pageIndex < 0 || pageIndex >= _pages.length) return;
+        _onPageConfigChanged(
+          _canvasState.pageConfigAt(pageIndex).copyWith(bookmarked: bookmarked),
+          pageIndex: pageIndex,
+        );
+      },
+    );
     if (chosen != null && mounted) {
       _selectPage(chosen);
     }
@@ -2696,14 +2700,25 @@ class _PageSwitcherPill extends StatelessWidget {
               icon: const Icon(LucideIcons.chevronLeft, size: 15),
               onPressed: onPrevious,
             ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: totalPages > 1 ? 4 : 10),
-            child: Text(
-              isCompact
-                  ? '${currentIndex + 1}/$totalPages'
-                  : 'Folha ${currentIndex + 1} / $totalPages',
-              style: theme.textTheme.labelSmall?.copyWith(
-                fontWeight: FontWeight.w600,
+          Tooltip(
+            message: 'Ver todas as folhas',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: onSearchPages,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: totalPages > 1 ? 6 : 10,
+                  vertical: 8,
+                ),
+                child: Text(
+                  isCompact
+                      ? '${currentIndex + 1}/$totalPages'
+                      : 'Folha ${currentIndex + 1} / $totalPages',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
             ),
           ),
@@ -2755,15 +2770,14 @@ class _PageSwitcherPill extends StatelessWidget {
                   onPressed: () => onLayoutChanged(mode),
                 ),
           ],
-          if (totalPages > 1)
-            IconButton(
-              tooltip: 'Pesquisar folha',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
-              padding: EdgeInsets.zero,
-              icon: const Icon(LucideIcons.search, size: 14),
-              onPressed: onSearchPages,
-            ),
+          IconButton(
+            tooltip: 'Pesquisar folha',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(LucideIcons.layoutGrid, size: 14),
+            onPressed: onSearchPages,
+          ),
           SizedBox(
             height: 18,
             child: VerticalDivider(width: 4, color: scheme.outlineVariant),
@@ -2816,7 +2830,7 @@ class _PageSwitcherPill extends StatelessWidget {
             itemBuilder: (_) => [
               const PopupMenuItem(
                 value: _PageMenuAction.searchPages,
-                child: Text('Pesquisar folha'),
+                child: Text('Ver todas as folhas'),
               ),
               const PopupMenuDivider(),
               CheckedPopupMenuItem(
@@ -3262,242 +3276,6 @@ class _ModeChipBtn extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _PageSearchEntry {
-  const _PageSearchEntry({
-    required this.index,
-    required this.orientation,
-    required this.plainText,
-    required this.imageCount,
-    required this.drawingCount,
-  });
-
-  final int index;
-  final PageOrientation orientation;
-  final String plainText;
-  final int imageCount;
-  final int drawingCount;
-}
-
-class _PageSearchBody extends StatefulWidget {
-  const _PageSearchBody({
-    required this.entries,
-    required this.currentIndex,
-  });
-
-  final List<_PageSearchEntry> entries;
-  final int currentIndex;
-
-  @override
-  State<_PageSearchBody> createState() => _PageSearchBodyState();
-}
-
-class _PageSearchBodyState extends State<_PageSearchBody> {
-  final TextEditingController _ctrl = TextEditingController();
-  String _query = '';
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  String _normalize(String raw) {
-    const map = {
-      'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a',
-      'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
-      'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
-      'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
-      'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
-      'ç': 'c',
-    };
-    final lower = raw.toLowerCase();
-    final buf = StringBuffer();
-    for (final ch in lower.characters) {
-      buf.write(map[ch] ?? ch);
-    }
-    return buf.toString();
-  }
-
-  String _snippetFor(_PageSearchEntry entry, String normQuery) {
-    final text = entry.plainText.replaceAll('\n', ' ').trim();
-    if (text.isEmpty) {
-      final parts = <String>[];
-      if (entry.imageCount > 0) {
-        parts.add(
-          '${entry.imageCount} ${entry.imageCount == 1 ? 'imagem' : 'imagens'}',
-        );
-      }
-      if (entry.drawingCount > 0) {
-        parts.add(
-          '${entry.drawingCount} ${entry.drawingCount == 1 ? 'desenho' : 'desenhos'}',
-        );
-      }
-      return parts.isEmpty ? 'Folha em branco' : parts.join(' · ');
-    }
-    if (normQuery.isEmpty) {
-      return text.length > 90 ? '${text.substring(0, 90)}…' : text;
-    }
-    final normText = _normalize(text);
-    final idx = normText.indexOf(normQuery);
-    if (idx < 0) {
-      return text.length > 90 ? '${text.substring(0, 90)}…' : text;
-    }
-    final start = math.max(0, idx - 24);
-    final end = math.min(text.length, idx + normQuery.length + 48);
-    final prefix = start > 0 ? '…' : '';
-    final suffix = end < text.length ? '…' : '';
-    return '$prefix${text.substring(start, end)}$suffix';
-  }
-
-  List<_PageSearchEntry> _filtered() {
-    final trimmed = _query.trim();
-    if (trimmed.isEmpty) return widget.entries;
-    final numMatch = int.tryParse(trimmed);
-    final normQuery = _normalize(trimmed);
-    final out = <_PageSearchEntry>[];
-    if (numMatch != null &&
-        numMatch >= 1 &&
-        numMatch <= widget.entries.length) {
-      out.add(widget.entries[numMatch - 1]);
-    }
-    for (final entry in widget.entries) {
-      if (numMatch != null && entry.index == numMatch - 1) continue;
-      final labelMatch = 'folha ${entry.index + 1}'.contains(normQuery) ||
-          '${entry.index + 1}'.contains(normQuery);
-      final textMatch = _normalize(entry.plainText).contains(normQuery);
-      if (labelMatch || textMatch) {
-        out.add(entry);
-      }
-    }
-    return out;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final results = _filtered();
-    final normQuery = _normalize(_query.trim());
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: TextField(
-            controller: _ctrl,
-            autofocus: true,
-            decoration: InputDecoration(
-              prefixIcon: const Icon(LucideIcons.search, size: 17),
-              hintText: 'Buscar por texto ou nº da folha (ex.: 3)...',
-              isDense: true,
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Limpar busca',
-                      icon: const Icon(LucideIcons.x, size: 16),
-                      onPressed: () {
-                        _ctrl.clear();
-                        setState(() => _query = '');
-                      },
-                    ),
-            ),
-            onChanged: (v) => setState(() => _query = v),
-            onSubmitted: (_) {
-              if (results.isNotEmpty) {
-                Navigator.of(context).pop(results.first.index);
-              }
-            },
-          ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: results.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Nenhuma folha encontrada',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  itemCount: results.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (ctx, i) {
-                    final entry = results[i];
-                    final isCurrent = entry.index == widget.currentIndex;
-                    return ListTile(
-                      dense: true,
-                      leading: CircleAvatar(
-                        radius: 16,
-                        backgroundColor: isCurrent
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.surfaceContainerHighest,
-                        child: Text(
-                          '${entry.index + 1}',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: isCurrent
-                                ? theme.colorScheme.onPrimary
-                                : theme.colorScheme.onSurface,
-                          ),
-                        ),
-                      ),
-                      title: Row(
-                        children: [
-                          Text(
-                            'Folha ${entry.index + 1}',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            '· ${entry.orientation.label}',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (isCurrent) ...[
-                            const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                'Atual',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onPrimaryContainer,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      subtitle: Text(
-                        _snippetFor(entry, normQuery),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () => Navigator.of(context).pop(entry.index),
-                    );
-                  },
-                ),
-        ),
-      ],
     );
   }
 }

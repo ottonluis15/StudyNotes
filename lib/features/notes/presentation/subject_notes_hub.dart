@@ -20,6 +20,7 @@ import '../../editor/application/note_images.dart';
 import '../../editor/domain/note_page_config.dart';
 import '../../editor/export/export_actions.dart';
 import '../../editor/export/export_note.dart';
+import '../../editor/presentation/canvas/note_sheets_gallery.dart';
 import '../../subjects/domain/subject_entity.dart';
 import '../../subjects/presentation/cover_drawing_dialog.dart';
 import '../../subjects/presentation/subjects_providers.dart';
@@ -938,6 +939,9 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
                                 onTap: () => _onCardTap(notes[i]),
                                 onLongPress: () =>
                                     _toggleSelection(notes[i].id),
+                                onViewSheets: () => unawaited(
+                                  _openNoteSheetsGallery(notes[i]),
+                                ),
                                 onAction: (a) =>
                                     unawaited(_handleNoteAction(a, notes[i])),
                               ),
@@ -973,11 +977,27 @@ class _SubjectNotesHubState extends ConsumerState<SubjectNotesHub> {
     });
   }
 
+  Future<void> _openNoteSheetsGallery(NoteEntity note) async {
+    final picked = await showNoteSheetsGalleryFromDb(
+      context,
+      ref,
+      note: note,
+    );
+    if (picked == null || !mounted) return;
+    ref.read(requestedNotePageIndexProvider.notifier).state = (
+      noteId: note.id,
+      pageIndex: picked,
+    );
+    widget.onOpenNote(note);
+  }
+
   Future<void> _handleNoteAction(String action, NoteEntity note) async {
     final repo = ref.read(noteRepositoryProvider);
     final messenger = ScaffoldMessenger.of(context);
     try {
       switch (action) {
+        case 'sheets':
+          await _openNoteSheetsGallery(note);
         case 'rename':
           final nextTitle =
               await _showRenameNoteDialog(context, currentTitle: note.title);
@@ -1112,6 +1132,7 @@ class _HubNoteGridCard extends ConsumerWidget {
     required this.selected,
     required this.onTap,
     required this.onLongPress,
+    required this.onViewSheets,
     required this.onAction,
   });
 
@@ -1121,6 +1142,7 @@ class _HubNoteGridCard extends ConsumerWidget {
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+  final VoidCallback onViewSheets;
   final ValueChanged<String> onAction;
 
   @override
@@ -1240,14 +1262,39 @@ class _HubNoteGridCard extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            '$pageCount ${pageCount == 1 ? 'folha' : 'folhas'} · $date',
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontSize: 11.5,
+          Tooltip(
+            message: 'Ver todas as folhas',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: onViewSheets,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      LucideIcons.layoutGrid,
+                      size: 11,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        '$pageCount ${pageCount == 1 ? 'folha' : 'folhas'} · $date',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontSize: 11.5,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
@@ -1328,6 +1375,10 @@ class _HubNoteMenu extends StatelessWidget {
       tooltip: 'Opções da nota',
       onSelected: onSelected,
       itemBuilder: (_) => [
+        const PopupMenuItem(
+          value: 'sheets',
+          child: Text('Ver todas as folhas'),
+        ),
         const PopupMenuItem(value: 'rename', child: Text('Renomear')),
         PopupMenuItem(
           value: 'pin',

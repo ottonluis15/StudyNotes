@@ -63,3 +63,8 @@ final foldersBySubjectProvider =
     StreamProvider.family<List<FolderEntity>, String>((ref, subjectId) {
   return ref.watch(noteRepositoryProvider).watchFolders(subjectId);
 });
+
+/// Solicita que o `NoteEditorPane` abra uma nota já posicionada em uma folha
+/// específica (ex.: ao escolher uma folha na galeria da Central da Matéria).
+final requestedNotePageIndexProvider =
+    StateProvider<({String noteId, int pageIndex})?>((ref) => null);

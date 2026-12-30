@@ -4,6 +4,30 @@ Todas as mudanças relevantes do **Study Notes (Caderno de Estudos)** são docum
 
 ---
 
+## [1.8.0] — 2026-12-30
+
+### Adicionado
+- **Galeria visual de todas as folhas (dentro da Nota e na Matéria)** (Desktop e Mobile):
+  - Novo painel `NoteSheetsGallery` com **3 abas** (`Sumário`, `Folhas` e `Marcadas (N)`), barra de localização por número ou texto (ignorando acentos/maiúsculas), botão de busca dedicado, barra de rolagem lateral e grade de miniaturas reais das folhas com destaque da folha atual.
+  - Suporte a **marcar folhas favoritas** (`bookmarked` em `NotePageConfig`) com atualização imediata da contagem `Marcadas (N)` e persistência local.
+  - Acesso direto **dentro da Nota** (tocando no contador `1/N`, no ícone de grade no controlador de folhas, no menu `⋮` ou via `Ctrl/Cmd + G`) e **na Central da Matéria** (clicando em `N folhas · data` no cartão ou em `Ver todas as folhas` no menu `⋮`), abrindo a nota já posicionada na folha escolhida.
+- **Assinatura permanente Android e verificador de atualizações no app**:
+  - Script `scripts/setup_android_signing.ps1` para gerar localmente a keystore definitiva e os 4 secrets do GitHub Actions (`ANDROID_KEYSTORE_*`), permitindo atualizar o app Android por cima sem desinstalar da `v1.8.0` em diante.
+  - Workflow `.github/workflows/android-build.yml` endurecido: valida `versionCode` numérico, exibe o fingerprint SHA-256 da chave e do APK e bloqueia publicação de Release `v*` sem keystore permanente.
+  - Novo cartão **Atualizações** em Configurações (`AppUpdateCard`) que consulta a última Release oficial no GitHub e abre o download direto do APK/instalador.
+- **Testes automatizados**: novo `test/v180_sheets_gallery_test.dart`.
+
+---
+
+## [1.7.2] — 2026-12-21
+
+### Corrigido
+- **YouTube Erro 153 (Windows) e Erro 152-4 (Android) no player de vídeo**:
+  - Página HTML pai com `<iframe>` servida em origem virtual HTTPS (`https://com.ottonluis15.studynotes/player.html`) via `shouldInterceptRequest` no Android WebView e Windows WebView2 (com fallback `initialData` + `baseUrl` no iOS/macOS), enviando `Referrer-Policy: strict-origin-when-cross-origin`, `<meta name="referrer" content="strict-origin-when-cross-origin">` e `referrerpolicy="strict-origin-when-cross-origin"` (sem `loading="lazy"`).
+  - Embed do YouTube configurado com `origin`, `widget_referrer`, `enablejsapi=1`, cookies de terceiros/DOM storage habilitados e User-Agent limpo do Chrome mobile no Android.
+
+---
+
 ## [1.7.1] — 2026-12-21
 
 ### Melhorado
